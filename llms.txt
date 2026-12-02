@@ -1,0 +1,19 @@
+# oauth-connector
+
+> Zero-dependency Node.js (>=18) OAuth 2.0 token manager with automatic, single-flight refresh, typed errors, Zoho multi-data-centre support, and pluggable token storage (memory, local file, any remote store, Zoho Catalyst Cache). ESM + CJS + TypeScript types.
+
+Use `new Connector(oauthService, storageStrategy?, options?)` once per credential set, then `await connector.getAccessToken()` before each API call. Providers: `ZohoOAuth` (use `dataCenter: 'us'|'eu'|'in'|'au'|'jp'|'ca'|'sa'|'uk'|'ae'|'sg'`), `GoogleOAuth`, `OAuth` (generic). Errors extend `OAuthConnectorError` with `code` (`INVALID_GRANT`, `INVALID_CLIENT`, `RATE_LIMITED`, `TOKEN_REQUEST_FAILED`, `NO_REFRESH_TOKEN`, `TIMEOUT`, `ABORTED`, `NETWORK_ERROR`, `HTTP_ERROR`, `INVALID_CONFIG`). Server-side only.
+
+## Docs (shipped in the package)
+
+- [AGENTS.md](AGENTS.md): guide for AI coding assistants: quickstarts, Zoho DCs, errors, do/don't
+- [API reference](docs/api-reference.md): every export, option and type
+- [Errors](docs/errors.md): error classes and codes
+- [Zoho guide](docs/zoho.md): data centres, accounts-server flow, limits
+- [Storage strategies](docs/storage.md): memory, file, remote, Catalyst Cache, custom
+- [Migration](docs/migration.md): 0.0.x → 0.1.0
+
+## Optional
+
+- [README](README.md)
+- [Repository](https://github.com/muthaiyanmani/oauth-connector)

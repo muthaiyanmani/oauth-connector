@@ -1,17 +1,25 @@
 # OAuth Connector SDK
 
-A Node.js SDK for OAuth token management with multiple persistence strategies, encryption support, and background token synchronization.
+A zero-dependency Node.js SDK for OAuth 2.0 token management: automatic single-flight refresh, typed errors, Zoho multi-data-centre support, and pluggable persistence (memory, local file, any remote store, Zoho Catalyst Cache).
 
-[![GitHub](https://img.shields.io/github/license/muthaiyanmani/oauth-connector)](https://github.com/muthaiyanmani/oauth-connector/blob/main/LICENSE)
+[![CI](https://github.com/muthaiyanmani/oauth-connector/actions/workflows/ci.yml/badge.svg)](https://github.com/muthaiyanmani/oauth-connector/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/oauth-connector)](https://www.npmjs.com/package/oauth-connector)
+[![npm downloads](https://img.shields.io/npm/dm/oauth-connector)](https://www.npmjs.com/package/oauth-connector)
+[![types](https://img.shields.io/npm/types/oauth-connector)](https://www.npmjs.com/package/oauth-connector)
+[![bundle size](https://img.shields.io/bundlephobia/minzip/oauth-connector)](https://bundlephobia.com/package/oauth-connector)
+[![License](https://img.shields.io/github/license/muthaiyanmani/oauth-connector)](https://github.com/muthaiyanmani/oauth-connector/blob/main/LICENSE)
 
 ## Features
 
-- 🔐 **Optional Persistence**: Local file or remote storage (S3, etc.) - storage strategy is optional
-- 🔒 **Encryption Support**: AES-256-GCM encryption for token storage
-- 🔄 **Automatic Token Refresh**: Automatic token refresh when expired or within grace period
-- ⚙️ **Multiple OAuth Providers**: Zoho, Google, and generic OAuth support
-- 🔁 **Background Sync**: Automatic token refresh in the background
+- 🔄 **Automatic Token Refresh**: refresh when expired or within a grace period; concurrent callers share **one** refresh request (single-flight)
+- 🧯 **Typed Errors**: `InvalidGrantError`, `TimeoutError`, ... with stable `code`s; Zoho's HTTP 200 error bodies are detected
+- 🌍 **Zoho Multi-DC**: `dataCenter: 'in'`, validated accounts domains, `accounts-server` callback handling
+- 🔐 **Optional Persistence**: local file, remote storage (S3, Redis, DB...), or Zoho Catalyst Cache
+- 🔒 **Encryption Support**: AES-256-GCM encryption for stored tokens
+- ⏱️ **Timeouts & Cancellation**: 15 s default timeout, `AbortSignal` support
+- 🙈 **Secret Redaction**: client secrets, tokens and codes never reach logs or error messages
+- 🔁 **Background Sync**: optional interval refresh (timer never keeps the process alive)
+- 🤖 **AI-ready docs**: [`AGENTS.md`](./AGENTS.md), [`llms.txt`](./llms.txt) and [`docs/`](./docs) ship inside the npm package
 
 ## Installation
 
@@ -55,7 +63,7 @@ const storageConfig = new LocalStorageStrategy({
 const oauthConfig: ZohoOauthConfig = {
   clientId: 'your-client-id',
   clientSecret: 'your-client-secret',
-  accountsDomain: 'accounts.zoho.com', // or 'accounts.zoho.eu', 'accounts.zoho.in', etc.
+  accountsDomain: 'accounts.zoho.com', // or dataCenter: 'us' | 'eu' | 'in' | 'au' | 'jp' | 'ca' | 'sa' | 'uk' | 'ae' | 'sg'
   refreshToken: 'initial-refresh-token'
 };
 
@@ -124,6 +132,7 @@ app.post('/api/oauth', async (req: express.Request, res: express.Response) => {
   const storageConfig = new CatalystCacheStorageStrategy({
     httpReq: req as IncomingMessage,
     key: 'oauth-token',
+    expiryInHours: 1, // Optional: 1-48, default 1
     encryptionKey: 'your-encryption-key', // Optional
   });
 
@@ -142,7 +151,54 @@ app.post('/api/oauth', async (req: express.Request, res: express.Response) => {
 });
 ```
 
+### Zoho data centres and multi-DC apps
+
+```typescript
+import { Connector, ZohoOAuth } from 'oauth-connector';
+
+const zoho = new ZohoOAuth({
+  clientId: process.env.ZOHO_CLIENT_ID!,
+  clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+  dataCenter: 'in', // us | eu | in | au | jp | ca | sa | uk | ae | sg
+});
+const connector = new Connector(zoho, storage);
+
+// OAuth callback: exchange the code at the user's data centre
+const { code, accountsServer } = ZohoOAuth.parseCallback(req.url);
+const tokens = await connector.exchangeCodeForTokens(code!, REDIRECT_URI, { accountsServer });
+```
+
+Unknown accounts domains throw `ConfigError`. Canada is `accounts.zohocloud.ca`. See [docs/zoho.md](./docs/zoho.md).
+
+### Error handling
+
+```typescript
+import { isOAuthConnectorError } from 'oauth-connector';
+
+try {
+  await connector.getAccessToken();
+} catch (error) {
+  if (isOAuthConnectorError(error) && error.code === 'INVALID_GRANT') {
+    // refresh token revoked or expired: ask the user to reconnect
+  }
+}
+```
+
+| Code | Meaning |
+|---|---|
+| `INVALID_GRANT` | Refresh token / code invalid, expired, used or revoked (incl. Zoho HTTP 200 `invalid_code`) |
+| `INVALID_CLIENT` | Client credentials rejected |
+| `RATE_LIMITED` | Provider throttling (HTTP 429, Zoho "Access Denied") |
+| `TOKEN_REQUEST_FAILED` | Other token endpoint errors |
+| `NO_REFRESH_TOKEN` | Nothing to refresh with |
+| `TIMEOUT` / `ABORTED` / `NETWORK_ERROR` | Transport problems |
+| `INVALID_CONFIG` | Bad configuration (e.g. unknown Zoho domain) |
+
+Full list: [docs/errors.md](./docs/errors.md).
+
 ## API Reference
+
+Full reference: [docs/api-reference.md](./docs/api-reference.md). Upgrading from 0.0.x: [docs/migration.md](./docs/migration.md).
 
 ### Connector
 
@@ -164,15 +220,20 @@ new Connector(
 interface ConnectorOptions {
   instanceId?: string;              // Unique ID for multi-instance support
   backgroundSyncIntervalInSecs?: number;  // Seconds between background syncs (if provided, sync is enabled)
-  graceExpiryTimeInSecs?: number;   // Seconds - refresh token when expiresAt - graceExpiryTimeInSecs is reached (default: 0)
+  graceExpiryTimeInSecs?: number;   // Seconds - refresh token when expiresAt - graceExpiryTimeInSecs is reached (default: 0, 60 recommended)
   debug?: boolean;                  // Enable debug logging
 }
 ```
 
 #### Methods
 
-- `getAccessToken(): Promise<string>` - Get access token (auto-refreshes if expired). Uses in-memory cache for fast access.
-- `refreshToken(): Promise<TokenData>` - Manually refresh token
+- `getAccessToken({ signal? }): Promise<string>` - Get access token (auto-refreshes if expired). Uses in-memory cache; concurrent calls share one refresh.
+- `getAccessTokenResult({ signal? }): Promise<{ accessToken, tokenData, refreshed }>` - Same, plus whether a refresh happened
+- `refreshToken({ signal? }): Promise<TokenData>` - Manually refresh token
+- `getAuthorizationUrl(redirectUri, scopes?): string` - Consent URL for the initial OAuth flow
+- `exchangeCodeForTokens(code, redirectUri, { accountsServer?, signal? }): Promise<TokenData>` - Exchange an authorization code and store the tokens
+- `getTokenData(): Promise<TokenData | null>` - Current token data
+- `deleteToken(): Promise<void>` - Delete stored token and clear cache
 - `destroy(): void` - Cleanup resources (stops background sync and clears cache)
 
 #### Callbacks
@@ -182,16 +243,26 @@ connector.onFetchingAccessToken = () => {
   console.log('Fetching token...');
 };
 
+// Fires once per real refresh (foreground, manual or background)
 connector.onTokenRefreshed = (token: TokenData) => {
-  console.log('Token refreshed:', token);
+  console.log('Token refreshed, expires at', new Date(token.expiresAt));
 };
 
+// Fires on failures, including background sync failures
 connector.onTokenError = (error: Error) => {
   console.error('Token error:', error);
 };
 ```
 
 **Note:** If no storage strategy is provided, the connector uses in-memory caching only. Tokens are cached for performance but not persisted across restarts.
+
+## For AI coding assistants
+
+The package ships [`AGENTS.md`](./AGENTS.md) (also at `dist/AGENTS.md`), [`llms.txt`](./llms.txt) and the [`docs/`](./docs) folder, so assistants can read `node_modules/oauth-connector/AGENTS.md` for usage rules, quickstarts and error codes.
+
+## Security
+
+Please report vulnerabilities privately; see [SECURITY.md](./SECURITY.md).
 
 ## Contributing
 
@@ -209,6 +280,15 @@ Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md)
 
 ```bash
 npm run build
+```
+
+### Test
+
+```bash
+npm test               # vitest
+npm run test:coverage
+npm run typecheck
+npm run check:package  # publint + are-the-types-wrong
 ```
 
 ### Lint
