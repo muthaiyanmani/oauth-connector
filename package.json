@@ -1,60 +1,98 @@
 {
   "name": "oauth-connector",
-  "version": "0.0.8",
-  "description": "OAuth Connector SDK for automatic token management and refresh with multiple persistence strategies",
+  "version": "0.0.9",
+  "description": "Zoho-aware OAuth 2.0 token manager for Node.js: automatic refresh (single-flight), typed errors, Zoho multi-DC, and pluggable storage (memory, file, remote, Zoho Catalyst Cache).",
+  "type": "commonjs",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.js"
-    }
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./package.json": "./package.json"
   },
+  "sideEffects": false,
   "files": [
     "dist",
+    "docs",
+    "AGENTS.md",
+    "llms.txt",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && node scripts/copy-agent-docs.mjs",
     "dev": "tsup --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint src --ext .ts --fix",
-    "format": "prettier --write \"src/**/*.ts\"",
-    "format:check": "prettier --check \"src/**/*.ts\"",
+    "format": "prettier --write \"src/**/*.ts\" \"tests/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"tests/**/*.ts\"",
+    "check:package": "publint --strict && attw --pack .",
+    "prepublishOnly": "npm run build && npm test",
     "changeset": "changeset",
     "version": "changeset version",
     "release": "npm run build && changeset publish"
   },
   "keywords": [
     "oauth",
-    "connector",
+    "oauth2",
     "zoho",
+    "zoho-oauth",
+    "zoho-catalyst",
+    "catalyst",
+    "zoho-crm",
     "google",
+    "refresh-token",
+    "token-refresh",
     "token-management",
-    "authentication"
+    "access-token",
+    "authentication",
+    "typescript",
+    "sdk"
   ],
-  "author": "muthaiyanmani",
+  "author": {
+    "name": "Muthaiyan M",
+    "url": "https://github.com/muthaiyanmani"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/muthaiyanmani/oauth-connector.git"
+    "url": "git+https://github.com/muthaiyanmani/oauth-connector.git"
   },
   "bugs": {
     "url": "https://github.com/muthaiyanmani/oauth-connector/issues"
   },
   "homepage": "https://github.com/muthaiyanmani/oauth-connector#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
     "@changesets/cli": "^2.29.8",
     "@types/node": "^20.10.0",
     "@typescript-eslint/eslint-plugin": "^6.15.0",
     "@typescript-eslint/parser": "^6.15.0",
+    "@vitest/coverage-v8": "^4.1.12",
     "eslint": "^8.56.0",
     "prettier": "^3.1.1",
+    "publint": "^0.3.25",
     "tsup": "^8.5.1",
-    "typescript": "^5.3.3"
+    "typescript": "^5.3.3",
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=18.0.0"

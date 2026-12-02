@@ -15,4 +15,5 @@ export default defineConfig({
   },
   treeshake: true,
   minify: true,
+  keepNames: true, // keep class names (error.name, stack traces) in the minified build
 });

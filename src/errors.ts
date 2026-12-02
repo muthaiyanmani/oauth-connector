@@ -42,7 +42,7 @@ export class OAuthConnectorError extends Error {
 
   constructor(code: OAuthErrorCode, message: string, options: OAuthConnectorErrorOptions = {}) {
     super(message);
-    this.name = new.target.name;
+    this.name = 'OAuthConnectorError';
     this.code = code;
     this.status = options.status;
     this.retryable = options.retryable ?? false;
@@ -64,6 +64,7 @@ export class TokenRequestError extends OAuthConnectorError {
     } = {}
   ) {
     super(options.code ?? 'TOKEN_REQUEST_FAILED', message, options);
+    this.name = 'TokenRequestError';
   }
 }
 
@@ -71,6 +72,7 @@ export class TokenRequestError extends OAuthConnectorError {
 export class InvalidGrantError extends OAuthConnectorError {
   constructor(message: string, options: OAuthConnectorErrorOptions = {}) {
     super('INVALID_GRANT', message, { ...options, retryable: false });
+    this.name = 'InvalidGrantError';
   }
 }
 
@@ -78,6 +80,7 @@ export class InvalidGrantError extends OAuthConnectorError {
 export class NoRefreshTokenError extends OAuthConnectorError {
   constructor(message = 'No refresh token available. Please re-authenticate.') {
     super('NO_REFRESH_TOKEN', message);
+    this.name = 'NoRefreshTokenError';
   }
 }
 
@@ -91,6 +94,7 @@ export class HttpError extends OAuthConnectorError {
       status,
       retryable: status === 429 || status >= 500,
     });
+    this.name = 'HttpError';
     Object.defineProperty(this, 'data', { value: data, enumerable: false });
   }
 }
@@ -99,6 +103,7 @@ export class HttpError extends OAuthConnectorError {
 export class NetworkError extends OAuthConnectorError {
   constructor(message: string, cause?: unknown) {
     super('NETWORK_ERROR', message, { cause, retryable: true });
+    this.name = 'NetworkError';
   }
 }
 
@@ -107,6 +112,7 @@ export class TimeoutError extends OAuthConnectorError {
   readonly timeoutMs: number;
   constructor(timeoutMs: number) {
     super('TIMEOUT', `Request timed out after ${timeoutMs}ms`, { retryable: true });
+    this.name = 'TimeoutError';
     this.timeoutMs = timeoutMs;
   }
 }
@@ -115,6 +121,7 @@ export class TimeoutError extends OAuthConnectorError {
 export class AbortError extends OAuthConnectorError {
   constructor(reason?: unknown) {
     super('ABORTED', 'The operation was aborted', { cause: reason });
+    this.name = 'AbortError';
   }
 }
 
@@ -122,6 +129,7 @@ export class AbortError extends OAuthConnectorError {
 export class StorageError extends OAuthConnectorError {
   constructor(message: string, cause?: unknown) {
     super('STORAGE_ERROR', message, { cause });
+    this.name = 'StorageError';
   }
 }
 
@@ -129,6 +137,7 @@ export class StorageError extends OAuthConnectorError {
 export class ConfigError extends OAuthConnectorError {
   constructor(message: string) {
     super('INVALID_CONFIG', message);
+    this.name = 'ConfigError';
   }
 }
 
