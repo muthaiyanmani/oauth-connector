@@ -1,3 +1,5 @@
+import { redact, redactValue } from './redact';
+
 /**
  * Log levels
  */
@@ -9,7 +11,10 @@ export enum LogLevel {
 }
 
 /**
- * Simple logger with levels
+ * Simple logger with levels.
+ *
+ * Every message and argument is passed through `redact()`, so client secrets,
+ * refresh/access tokens and authorization codes never reach the console.
  */
 export class Logger {
   private level: LogLevel;
@@ -47,7 +52,7 @@ export class Logger {
   private formatMessage(level: string, message: string): string {
     const timestamp = this.getTimestamp();
     const prefixPart = this.prefix ? ` [${this.prefix}]` : '';
-    return `[${timestamp}] [${level}]${prefixPart} ${message}`;
+    return `[${timestamp}] [${level}]${prefixPart} ${redact(message)}`;
   }
 
   /**
@@ -55,7 +60,7 @@ export class Logger {
    */
   debug(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.DEBUG) {
-      console.debug(this.formatMessage('DEBUG', message), ...args);
+      console.debug(this.formatMessage('DEBUG', message), ...args.map(redactValue));
     }
   }
 
@@ -64,7 +69,7 @@ export class Logger {
    */
   info(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.INFO) {
-      console.info(this.formatMessage('INFO', message), ...args);
+      console.info(this.formatMessage('INFO', message), ...args.map(redactValue));
     }
   }
 
@@ -73,7 +78,7 @@ export class Logger {
    */
   warn(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.WARN) {
-      console.warn(this.formatMessage('WARN', message), ...args);
+      console.warn(this.formatMessage('WARN', message), ...args.map(redactValue));
     }
   }
 
@@ -82,7 +87,7 @@ export class Logger {
    */
   error(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.ERROR) {
-      console.error(this.formatMessage('ERROR', message), ...args);
+      console.error(this.formatMessage('ERROR', message), ...args.map(redactValue));
     }
   }
 }

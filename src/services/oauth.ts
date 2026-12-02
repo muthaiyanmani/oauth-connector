@@ -1,6 +1,7 @@
 import { OAuthService } from './oauth-service';
 import { ConnectorConfig, TokenData } from '../types';
 import { Logger } from '../utils/logger';
+import { RequestControlOptions } from '../utils/http-client';
 
 /**
  * Generic OAuth service implementation
@@ -13,7 +14,10 @@ export class OAuth extends OAuthService {
   /**
    * Refresh access token using generic OAuth refresh flow
    */
-  async refreshAccessToken(refreshToken: string): Promise<TokenData> {
+  async refreshAccessToken(
+    refreshToken: string,
+    control?: RequestControlOptions
+  ): Promise<TokenData> {
     this.logger.debug('Refreshing access token (generic OAuth)');
 
     const params = {
@@ -23,7 +27,7 @@ export class OAuth extends OAuthService {
       grant_type: 'refresh_token',
     };
 
-    const response = await this.makeTokenRequest(this.config.refreshUrl, params);
+    const response = await this.makeTokenRequest(this.config.refreshUrl, params, control);
     const tokenData = this.convertToTokenData(response);
 
     // Preserve refresh token if not provided in response
@@ -57,7 +61,11 @@ export class OAuth extends OAuthService {
   /**
    * Exchange authorization code for tokens
    */
-  async exchangeCodeForTokens(code: string, redirectUri: string): Promise<TokenData> {
+  async exchangeCodeForTokens(
+    code: string,
+    redirectUri: string,
+    control?: RequestControlOptions
+  ): Promise<TokenData> {
     this.logger.debug('Exchanging authorization code for tokens (generic OAuth)');
 
     const params = {
@@ -68,7 +76,7 @@ export class OAuth extends OAuthService {
       code,
     };
 
-    const response = await this.makeTokenRequest(this.config.refreshUrl, params);
+    const response = await this.makeTokenRequest(this.config.refreshUrl, params, control);
     const tokenData = this.convertToTokenData(response);
 
     this.logger.debug('Tokens obtained successfully (generic OAuth)');

@@ -2,15 +2,29 @@ import { request, RequestOptions } from 'https';
 import { request as httpRequest } from 'http';
 import { URL } from 'url';
 import { Logger, defaultLogger } from './logger';
+import { safeUrl } from './redact';
+import { AbortError, HttpError, NetworkError, TimeoutError } from '../errors';
+
+/** Default timeout for every HTTP request made by the SDK (milliseconds). */
+export const DEFAULT_TIMEOUT_MS = 15_000;
+
+/**
+ * Per-request options that control cancellation.
+ */
+export interface RequestControlOptions {
+  /** Total request timeout in milliseconds. Defaults to the client's timeout (15s). `0` disables it. */
+  timeout?: number;
+  /** Abort the request when this signal fires. */
+  signal?: AbortSignal;
+}
 
 /**
  * HTTP request options
  */
-export interface HttpClientOptions {
+export interface HttpClientOptions extends RequestControlOptions {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
-  timeout?: number;
 }
 
 /**
@@ -24,14 +38,19 @@ export interface HttpClientResponse<T = unknown> {
 }
 
 /**
- * HTTP client using native Node.js modules
- * Compatible with Node.js 14+ (no fetch dependency)
+ * HTTP client using native Node.js modules (no runtime dependencies).
+ *
+ * - Every request has a total timeout (default 15s) and honours an optional AbortSignal.
+ * - Non-2xx responses reject with `HttpError`; the response body is available on
+ *   `error.data` but is never put in the message or logs.
  */
 export class HttpClient {
   private logger: Logger;
+  private defaultTimeout: number;
 
-  constructor(logger?: Logger) {
+  constructor(logger?: Logger, defaultTimeout: number = DEFAULT_TIMEOUT_MS) {
     this.logger = logger || defaultLogger;
+    this.defaultTimeout = defaultTimeout;
   }
 
   /**
@@ -42,22 +61,50 @@ export class HttpClient {
     options: HttpClientOptions = {}
   ): Promise<HttpClientResponse<T>> {
     return new Promise((resolve, reject) => {
+      const timeoutMs = options.timeout ?? this.defaultTimeout;
+      const signal = options.signal;
+      let settled = false;
+      let timer: NodeJS.Timeout | undefined;
+      let onAbort: (() => void) | undefined;
+
+      const cleanup = (): void => {
+        if (timer) {
+          clearTimeout(timer);
+        }
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+      const settle = (fn: () => void): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        fn();
+      };
+
+      if (signal?.aborted) {
+        reject(new AbortError(signal.reason));
+        return;
+      }
+
       try {
         const urlObj = new URL(url);
         const isHttps = urlObj.protocol === 'https:';
         const requestModule = isHttps ? request : httpRequest;
+        const method = options.method || 'GET';
 
         const requestOptions: RequestOptions = {
           hostname: urlObj.hostname,
           port: urlObj.port || (isHttps ? 443 : 80),
           path: urlObj.pathname + urlObj.search,
-          method: options.method || 'GET',
+          method,
           headers: {
             ...options.headers,
           },
         };
 
-        // Add Content-Length if body is provided
         if (options.body) {
           requestOptions.headers = {
             ...requestOptions.headers,
@@ -65,71 +112,63 @@ export class HttpClient {
           };
         }
 
-        // Set timeout if provided
-        if (options.timeout) {
-          requestOptions.timeout = options.timeout;
-        }
-
-        this.logger.debug(`Making ${requestOptions.method} request to: ${url}`);
+        this.logger.debug(`Making ${method} request to: ${safeUrl(url)}`);
 
         const req = requestModule(requestOptions, res => {
           let data = '';
-
+          res.setEncoding('utf8');
           res.on('data', chunk => {
             data += chunk;
           });
-
+          res.on('error', error => {
+            settle(() => reject(new NetworkError(`Response error: ${error.message}`, error)));
+          });
           res.on('end', () => {
-            try {
-              const response: HttpClientResponse<T> = {
-                statusCode: res.statusCode || 500,
-                statusMessage: res.statusMessage || 'Unknown',
-                headers: res.headers,
-                data: this.parseResponse<T>(data, res.headers['content-type']),
-              };
+            const statusCode = res.statusCode || 500;
+            const statusMessage = res.statusMessage || 'Unknown';
+            const parsed = this.parseResponse<T>(data, res.headers['content-type']);
 
-              if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-                this.logger.debug(`Request successful: ${res.statusCode}`);
-                resolve(response);
-              } else {
-                const error = new Error(
-                  `HTTP ${res.statusCode}: ${res.statusMessage || 'Unknown error'} - ${data}`
-                );
-                this.logger.error(`Request failed: ${error.message}`);
-                reject(error);
-              }
-            } catch (parseError) {
-              const error = new Error(
-                `Failed to parse response: ${parseError instanceof Error ? parseError.message : 'Unknown error'}`
+            if (statusCode >= 200 && statusCode < 300) {
+              this.logger.debug(`Request successful: ${statusCode}`);
+              settle(() =>
+                resolve({ statusCode, statusMessage, headers: res.headers, data: parsed })
               );
-              this.logger.error(`Parse error: ${error.message}`);
-              reject(error);
+            } else {
+              const error = new HttpError(statusCode, statusMessage, parsed);
+              this.logger.debug(`Request failed: ${error.message}`);
+              settle(() => reject(error));
             }
           });
         });
 
         req.on('error', error => {
-          this.logger.error(`Request error: ${error.message}`);
-          reject(error);
+          // Errors caused by our own destroy() are already settled.
+          settle(() => reject(new NetworkError(`Request error: ${error.message}`, error)));
         });
 
-        req.on('timeout', () => {
-          req.destroy();
-          const error = new Error(`Request timeout after ${options.timeout}ms`);
-          this.logger.error(`Request timeout: ${error.message}`);
-          reject(error);
-        });
+        if (timeoutMs > 0) {
+          timer = setTimeout(() => {
+            settle(() => reject(new TimeoutError(timeoutMs)));
+            req.destroy();
+          }, timeoutMs);
+          timer.unref?.();
+        }
 
-        // Write body if provided
+        if (signal) {
+          onAbort = (): void => {
+            settle(() => reject(new AbortError(signal.reason)));
+            req.destroy();
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+
         if (options.body) {
           req.write(options.body);
         }
-
         req.end();
       } catch (error) {
         const err = error instanceof Error ? error : new Error('Unknown error');
-        this.logger.error(`Request setup error: ${err.message}`);
-        reject(err);
+        settle(() => reject(new NetworkError(`Request setup error: ${err.message}`, err)));
       }
     });
   }
@@ -140,13 +179,10 @@ export class HttpClient {
   async post<T = unknown>(
     url: string,
     body?: string,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    control: RequestControlOptions = {}
   ): Promise<HttpClientResponse<T>> {
-    return this.request<T>(url, {
-      method: 'POST',
-      headers,
-      body,
-    });
+    return this.request<T>(url, { ...control, method: 'POST', headers, body });
   }
 
   /**
@@ -154,12 +190,21 @@ export class HttpClient {
    */
   async get<T = unknown>(
     url: string,
-    headers?: Record<string, string>
+    headers?: Record<string, string>,
+    control: RequestControlOptions = {}
   ): Promise<HttpClientResponse<T>> {
-    return this.request<T>(url, {
-      method: 'GET',
-      headers,
-    });
+    return this.request<T>(url, { ...control, method: 'GET', headers });
+  }
+
+  /**
+   * Make DELETE request
+   */
+  async delete<T = unknown>(
+    url: string,
+    headers?: Record<string, string>,
+    control: RequestControlOptions = {}
+  ): Promise<HttpClientResponse<T>> {
+    return this.request<T>(url, { ...control, method: 'DELETE', headers });
   }
 
   /**
@@ -171,23 +216,13 @@ export class HttpClient {
     }
 
     const contentTypeStr = Array.isArray(contentType) ? contentType[0] : contentType;
+    const looksLikeJson = data.trim().startsWith('{') || data.trim().startsWith('[');
 
-    if (contentTypeStr && contentTypeStr.includes('application/json')) {
-      try {
-        return JSON.parse(data) as T;
-      } catch (error) {
-        this.logger.warn('Failed to parse JSON response, returning raw string');
-        return data as unknown as T;
-      }
-    }
-
-    // Try to parse as JSON if it looks like JSON
-    if (data.trim().startsWith('{') || data.trim().startsWith('[')) {
+    if ((contentTypeStr && contentTypeStr.includes('application/json')) || looksLikeJson) {
       try {
         return JSON.parse(data) as T;
       } catch {
-        // Not valid JSON, return as string
-        return data as unknown as T;
+        this.logger.debug('Response is not valid JSON, returning raw string');
       }
     }
 

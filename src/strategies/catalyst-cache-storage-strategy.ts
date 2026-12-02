@@ -2,6 +2,16 @@ import { StorageStrategy } from './storage-strategy';
 import { TokenData, CatalystCacheStorageConfig, CatalystIncomingMessage } from '../types';
 import { Logger } from '../utils/logger';
 import { HttpClient } from '../utils/http-client';
+import { ConfigError } from '../errors';
+
+/** Default Catalyst cache expiry for the stored token (hours). */
+const DEFAULT_EXPIRY_IN_HOURS = 1;
+/** Catalyst cache items live at most two days. */
+const MAX_EXPIRY_IN_HOURS = 48;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Unknown error';
+}
 
 /**
  * Catalyst Cache API response structure
@@ -22,12 +32,20 @@ interface CatalystCacheResponse {
 export class CatalystCacheStorageStrategy extends StorageStrategy {
   private httpReq?: CatalystIncomingMessage;
   private key: string = 'token';
+  private expiryInHours: number;
   private httpClient: HttpClient;
 
   constructor(config?: CatalystCacheStorageConfig, logger?: Logger) {
     super(config?.encryptionKey, logger);
     this.httpReq = config?.httpReq;
     this.key = config?.key ?? 'token';
+    const expiry = config?.expiryInHours ?? DEFAULT_EXPIRY_IN_HOURS;
+    if (!Number.isFinite(expiry) || expiry <= 0 || expiry > MAX_EXPIRY_IN_HOURS) {
+      throw new ConfigError(
+        `CatalystCacheStorageStrategy: expiryInHours must be > 0 and <= ${MAX_EXPIRY_IN_HOURS} (got ${expiry})`
+      );
+    }
+    this.expiryInHours = expiry;
     this.httpClient = new HttpClient(this.logger);
   }
 
@@ -91,7 +109,7 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
     }
 
     try {
-      const fullUrl = apiUrl + `?cacheKey=${key}`;
+      const fullUrl = `${apiUrl}?cacheKey=${encodeURIComponent(key)}`;
       const response = await this.httpClient.get<CatalystCacheResponse>(fullUrl, reqHeaders);
 
       if (response.data && response.data.status === 'success' && response.data.data) {
@@ -99,9 +117,7 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
       }
       return null;
     } catch (error) {
-      this.logger.debug(
-        `Failed to get cache: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
+      this.logger.warn(`Failed to get Catalyst cache: ${errorMessage(error)}`);
       return null;
     }
   }
@@ -124,7 +140,7 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
       const reqBody = {
         cache_name: key,
         cache_value: value,
-        expiry_in_hours: '1',
+        expiry_in_hours: String(this.expiryInHours),
       };
 
       await this.httpClient.post<CatalystCacheResponse>(
@@ -133,10 +149,8 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
         reqHeaders
       );
     } catch (error) {
-      this.logger.debug(
-        `Failed to set cache: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-      // Don't throw, just silently fail
+      this.logger.warn(`Failed to set Catalyst cache: ${errorMessage(error)}`);
+      // Don't throw: the token is still cached in memory
     }
   }
 
@@ -158,9 +172,7 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
 
       this.logger.debug('Token saved to Catalyst cache successfully');
     } catch (error) {
-      this.logger.debug(
-        `Failed to save token to Catalyst cache: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
+      this.logger.warn(`Failed to save token to Catalyst cache: ${errorMessage(error)}`);
       // Don't throw, gracefully degrade
     }
   }
@@ -201,6 +213,33 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
   }
 
   /**
+   * Delete a key from the Catalyst cache (DELETE .../cache?cacheKey=...)
+   */
+  async deleteCache(key: string): Promise<void> {
+    if (!this.isCatalystEnvironment()) {
+      this.logger.debug('Not in Catalyst environment, skipping cache delete operation');
+      return;
+    }
+
+    const apiUrl = this.getApiUrl();
+    const reqHeaders = this.getReqHeaders();
+
+    if (!reqHeaders) {
+      this.logger.debug('Missing Catalyst request headers, skipping cache delete');
+      return;
+    }
+
+    try {
+      await this.httpClient.delete<CatalystCacheResponse>(
+        `${apiUrl}?cacheKey=${encodeURIComponent(key)}`,
+        reqHeaders
+      );
+    } catch (error) {
+      this.logger.warn(`Failed to delete Catalyst cache: ${errorMessage(error)}`);
+    }
+  }
+
+  /**
    * Delete token from Catalyst cache
    */
   async deleteToken(): Promise<void> {
@@ -209,16 +248,8 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
       return;
     }
 
-    try {
-      this.logger.debug(`Deleting token from Catalyst cache with key: ${this.key}`);
-      await this.setCache(this.key, '');
-
-      this.logger.debug('Token deleted from Catalyst cache successfully');
-    } catch (error) {
-      this.logger.debug(
-        `Failed to delete token from Catalyst cache: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-      // Don't throw, gracefully degrade
-    }
+    this.logger.debug(`Deleting token from Catalyst cache with key: ${this.key}`);
+    await this.deleteCache(this.key);
+    this.logger.debug('Token deleted from Catalyst cache');
   }
 }

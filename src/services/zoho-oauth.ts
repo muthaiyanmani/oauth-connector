@@ -1,6 +1,25 @@
 import { OAuthService } from './oauth-service';
-import { ZohoOauthConfig, ConnectorConfig, TokenData } from '../types';
+import { ZohoOauthConfig, ConnectorConfig, TokenData, ExchangeCodeOptions } from '../types';
 import { Logger } from '../utils/logger';
+import { RequestControlOptions } from '../utils/http-client';
+import { ConfigError } from '../errors';
+import {
+  getZohoAccountsDomain,
+  parseZohoCallback,
+  resolveZohoAccountsUrl,
+  ZohoCallbackParams,
+} from './zoho-dc';
+
+function resolveBaseUrl(config: ZohoOauthConfig): string {
+  const allowCustom = config.allowCustomAccountsDomain === true;
+  if (config.accountsDomain) {
+    return resolveZohoAccountsUrl(config.accountsDomain, allowCustom);
+  }
+  if (config.dataCenter) {
+    return `https://${getZohoAccountsDomain(config.dataCenter)}`;
+  }
+  throw new ConfigError('ZohoOAuth requires either `accountsDomain` or `dataCenter`.');
+}
 
 /**
  * Zoho OAuth service implementation
@@ -11,14 +30,15 @@ export class ZohoOAuth extends OAuthService {
   private refreshUrl: string;
 
   constructor(config: ZohoOauthConfig, logger?: Logger) {
-    // Build URLs from accountsDomain
-    const baseUrl = `https://${config.accountsDomain}`;
+    // Build URLs from accountsDomain / dataCenter (validated against Zoho's data centres)
+    const baseUrl = resolveBaseUrl(config);
     const connectorConfig: ConnectorConfig = {
       clientId: config.clientId,
       clientSecret: config.clientSecret,
       authUrl: `${baseUrl}/oauth/v2/auth`,
       refreshUrl: `${baseUrl}/oauth/v2/token`,
       refreshToken: config.refreshToken,
+      timeoutMs: config.timeoutMs,
     };
     super(connectorConfig, logger);
     this.zohoConfig = config;
@@ -27,9 +47,26 @@ export class ZohoOAuth extends OAuthService {
   }
 
   /**
+   * Parse a Zoho OAuth redirect (code, state, location, accounts-server).
+   */
+  static parseCallback(input: string | URLSearchParams): ZohoCallbackParams {
+    return parseZohoCallback(input);
+  }
+
+  /**
+   * The token endpoint currently used for exchange and refresh.
+   */
+  getTokenUrl(): string {
+    return this.refreshUrl;
+  }
+
+  /**
    * Refresh access token using Zoho's refresh token endpoint
    */
-  async refreshAccessToken(refreshToken: string): Promise<TokenData> {
+  async refreshAccessToken(
+    refreshToken: string,
+    control?: RequestControlOptions
+  ): Promise<TokenData> {
     this.logger.debug('Refreshing Zoho access token');
 
     const params = {
@@ -39,13 +76,14 @@ export class ZohoOAuth extends OAuthService {
       grant_type: 'refresh_token',
     };
 
-    const response = await this.makeTokenRequest(this.refreshUrl, params);
+    const response = await this.makeTokenRequest(this.refreshUrl, params, control);
     const tokenData = this.convertToTokenData(response);
 
-    // Zoho may not return a new refresh token, so preserve the old one if not provided
+    // Zoho does not return a new refresh token on refresh, so preserve the old one
     if (!tokenData.refreshToken) {
       tokenData.refreshToken = refreshToken;
     }
+    tokenData.accountsServer = this.refreshUrl.replace(/\/oauth\/v2\/token$/, '');
 
     this.logger.debug('Zoho access token refreshed successfully');
     return tokenData;
@@ -68,10 +106,26 @@ export class ZohoOAuth extends OAuthService {
   }
 
   /**
-   * Exchange authorization code for tokens
+   * Exchange authorization code for tokens.
+   *
+   * Pass `options.accountsServer` (the `accounts-server` parameter of the redirect) for
+   * multi-DC apps: the exchange, and all later refreshes, go to the user's data centre.
    */
-  async exchangeCodeForTokens(code: string, redirectUri: string): Promise<TokenData> {
+  async exchangeCodeForTokens(
+    code: string,
+    redirectUri: string,
+    options: ExchangeCodeOptions = {}
+  ): Promise<TokenData> {
     this.logger.debug('Exchanging Zoho authorization code for tokens');
+
+    if (options.accountsServer) {
+      const baseUrl = resolveZohoAccountsUrl(
+        options.accountsServer,
+        this.zohoConfig.allowCustomAccountsDomain === true
+      );
+      this.refreshUrl = `${baseUrl}/oauth/v2/token`;
+      this.config.refreshUrl = this.refreshUrl;
+    }
 
     const params = {
       grant_type: 'authorization_code',
@@ -81,8 +135,11 @@ export class ZohoOAuth extends OAuthService {
       code,
     };
 
-    const response = await this.makeTokenRequest(this.refreshUrl, params);
+    const response = await this.makeTokenRequest(this.refreshUrl, params, {
+      signal: options.signal,
+    });
     const tokenData = this.convertToTokenData(response);
+    tokenData.accountsServer = this.refreshUrl.replace(/\/oauth\/v2\/token$/, '');
 
     this.logger.debug('Zoho tokens obtained successfully');
     return tokenData;
