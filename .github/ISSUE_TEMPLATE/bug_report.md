@@ -24,7 +24,8 @@ A clear and concise description of what actually happened.
 - Node.js version: 
 - Package version: 
 - OAuth provider (Zoho/Google/Generic): 
-- Persistence strategy (Local/Remote/Global): 
+- Persistence strategy (None/Local/Remote/CatalystCache/custom): 
+- Zoho data centre (if Zoho): 
 
 ## Code Example
 ```typescript
