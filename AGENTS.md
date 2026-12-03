@@ -72,16 +72,14 @@ Connector per request throws away the in-memory cache and single-flight protecti
 ```ts
 import { Connector, ZohoOAuth } from 'oauth-connector';
 
-const connector = new Connector(
-  new ZohoOAuth({
-    clientId: process.env.ZOHO_CLIENT_ID!,
-    clientSecret: process.env.ZOHO_CLIENT_SECRET!,
-    dataCenter: 'in',                         // or accountsDomain: 'accounts.zoho.in'
-    refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
-  }),
-  undefined,
-  { graceExpiryTimeInSecs: 60 }
-);
+const zohoAuth = new ZohoOAuth({
+  clientId: process.env.ZOHO_CLIENT_ID!,
+  clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+  dataCenter: 'in',                           // or accountsDomain: 'accounts.zoho.in'
+  refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
+});
+
+const connector = new Connector(zohoAuth);    // create once, reuse
 
 const token = await connector.getAccessToken();
 await fetch('https://www.zohoapis.in/crm/v8/Leads', {

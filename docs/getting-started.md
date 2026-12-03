@@ -108,20 +108,25 @@ lives longer than one request.
 // zoho.ts
 import { Connector, ZohoOAuth, isOAuthConnectorError } from 'oauth-connector';
 
-export const zoho = new Connector(
-  new ZohoOAuth({
-    clientId: process.env.ZOHO_CLIENT_ID!,
-    clientSecret: process.env.ZOHO_CLIENT_SECRET!,
-    dataCenter: 'us',
-    refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
-  }),
-  undefined, // no storage: the access token lives in memory, the refresh token comes from env
-  {
-    graceExpiryTimeInSecs: 60, // refresh a minute before expiry
-    onTokenError: error =>
-      console.error('Zoho token error', isOAuthConnectorError(error) ? error.code : error.message),
-  }
-);
+const zohoAuth = new ZohoOAuth({
+  clientId: process.env.ZOHO_CLIENT_ID!,
+  clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+  dataCenter: 'us',
+  refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
+});
+
+// No storage needed: the access token lives in memory, the refresh token comes from env
+export const zoho = new Connector(zohoAuth);
+```
+
+Optional settings go in a third argument (pass `undefined` for storage if you don't use one):
+
+```ts
+export const zoho = new Connector(zohoAuth, undefined, {
+  graceExpiryTimeInSecs: 60, // refresh a minute before expiry
+  onTokenError: error =>
+    console.error('Zoho token error', isOAuthConnectorError(error) ? error.code : error.message),
+});
 ```
 
 ### One connector per user

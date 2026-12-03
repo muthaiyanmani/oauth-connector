@@ -32,24 +32,26 @@ npm install oauth-connector
 ```typescript
 import { Connector, ZohoOAuth } from 'oauth-connector';
 
-// Create once (module scope) and reuse: the cache and shared refresh live on this object
-const zoho = new Connector(
-  new ZohoOAuth({
-    clientId: process.env.ZOHO_CLIENT_ID!,
-    clientSecret: process.env.ZOHO_CLIENT_SECRET!,
-    dataCenter: 'us', // us | eu | in | au | jp | ca | sa | uk | ae | sg
-    refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
-  }),
-  undefined, // optional storage strategy; omitted = in-memory only
-  { graceExpiryTimeInSecs: 60 }
-);
+// 1. Describe your Zoho app
+const zohoAuth = new ZohoOAuth({
+  clientId: process.env.ZOHO_CLIENT_ID!,
+  clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+  dataCenter: 'us', // us | eu | in | au | jp | ca | sa | uk | ae | sg
+  refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
+});
 
-// Before each API call
+// 2. Create the connector once and reuse it
+const zoho = new Connector(zohoAuth);
+
+// 3. Get a fresh token whenever you call Zoho
 const token = await zoho.getAccessToken();
+
 await fetch('https://www.zohoapis.com/crm/v8/Leads', {
   headers: { Authorization: `Zoho-oauthtoken ${token}` },
 });
 ```
+
+That's it. The token is cached and refreshed for you when it expires.
 
 No refresh token yet? **[Getting started](./docs/getting-started.md)** shows how to get one (Zoho Self Client or the full authorization-code flow) and how to call the API on the user's data centre.
 
