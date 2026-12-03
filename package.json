@@ -91,7 +91,7 @@
     "prettier": "^3.1.1",
     "publint": "^0.3.25",
     "tsup": "^8.5.1",
-    "typescript": "^5.3.3",
+    "typescript": "^7.0.2",
     "vitest": "^4.1.12"
   },
   "engines": {
