@@ -31,125 +31,135 @@ npm install oauth-connector
 
 ```typescript
 import { Connector, ZohoOAuth } from 'oauth-connector';
-import type { ZohoOauthConfig } from 'oauth-connector';
 
-const oauthConfig: ZohoOauthConfig = {
-  clientId: 'your-client-id',
-  clientSecret: 'your-client-secret',
-  accountsDomain: 'accounts.zoho.com',
-  refreshToken: 'initial-refresh-token'
-};
+// Create once (module scope) and reuse: the cache and shared refresh live on this object
+const zoho = new Connector(
+  new ZohoOAuth({
+    clientId: process.env.ZOHO_CLIENT_ID!,
+    clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+    dataCenter: 'us', // us | eu | in | au | jp | ca | sa | uk | ae | sg
+    refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
+  }),
+  undefined, // optional storage strategy; omitted = in-memory only
+  { graceExpiryTimeInSecs: 60 }
+);
 
-const serviceConfig = new ZohoOAuth(oauthConfig);
-
-// Create connector WITHOUT storage strategy (in-memory cache only)
-const connector = new Connector(serviceConfig);
-
-const token = await connector.getAccessToken();
-console.log(token);
+// Before each API call
+const token = await zoho.getAccessToken();
+await fetch('https://www.zohoapis.com/crm/v8/Leads', {
+  headers: { Authorization: `Zoho-oauthtoken ${token}` },
+});
 ```
 
-### Local File Strategy with Zoho
+No refresh token yet? **[Getting started](./docs/getting-started.md)** shows how to get one (Zoho Self Client or the full authorization-code flow) and how to call the API on the user's data centre.
+
+### Options and callbacks
+
+Everything can be passed in one options object:
+
+```typescript
+const zoho = new Connector(service, storage, {
+  graceExpiryTimeInSecs: 60,       // refresh 60 s before expiry
+  onTokenRefreshed: token => audit('zoho token refreshed', token.expiresAt),
+  onTokenError: error => alert(error.code), // e.g. INVALID_GRANT: ask the user to reconnect
+  logger: pino(),                   // any console-like logger; secrets are redacted first
+  debug: true,                      // debug lines from the connector, service and storage
+});
+```
+
+### Local File Strategy
 
 ```typescript
 import { Connector, LocalStorageStrategy, ZohoOAuth } from 'oauth-connector';
-import type { ZohoOauthConfig } from 'oauth-connector';
 
-const storageConfig = new LocalStorageStrategy({
-  filePath: './tokens.json',
-  encryptionKey: 'your-encryption-key',
+const storage = new LocalStorageStrategy({
+  filePath: './.tokens/zoho.json', // written with 0600 permissions; add to .gitignore
+  encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
 });
 
-const oauthConfig: ZohoOauthConfig = {
-  clientId: 'your-client-id',
-  clientSecret: 'your-client-secret',
-  accountsDomain: 'accounts.zoho.com', // or dataCenter: 'us' | 'eu' | 'in' | 'au' | 'jp' | 'ca' | 'sa' | 'uk' | 'ae' | 'sg'
-  refreshToken: 'initial-refresh-token'
-};
+const zoho = new Connector(
+  new ZohoOAuth({
+    clientId: process.env.ZOHO_CLIENT_ID!,
+    clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+    dataCenter: 'us',
+    refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
+  }),
+  storage
+);
 
-const serviceConfig = new ZohoOAuth(oauthConfig);
-const connector = new Connector(serviceConfig, storageConfig);
-
-const token = await connector.getAccessToken();
-console.log(token);
+const token = await zoho.getAccessToken();
 ```
 
 ### Remote Strategy
 
+Store tokens anywhere (S3, Redis, a database) with three callbacks:
+
 ```typescript
 import { Connector, RemoteStorageStrategy, ZohoOAuth } from 'oauth-connector';
-import type { ZohoOauthConfig, TokenData } from 'oauth-connector';
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import type { TokenData } from 'oauth-connector';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 
-const s3Client = new S3Client({ region: 'us-east-1' });
-const bucketName = 'my-token-bucket';
+const s3 = new S3Client({ region: 'us-east-1' });
+const object = { Bucket: 'my-token-bucket', Key: 'tokens.json' };
 
-const storageConfig = new RemoteStorageStrategy({
+const storage = new RemoteStorageStrategy({
   onUpload: async (tokenData: TokenData) => {
-    await s3Client.send(new PutObjectCommand({
-      Bucket: bucketName,
-      Key: 'tokens.json',
-      Body: JSON.stringify(tokenData),
-    }));
+    await s3.send(new PutObjectCommand({ ...object, Body: JSON.stringify(tokenData) }));
   },
   onDownload: async (): Promise<TokenData | null> => {
-   try{
-      const response = await s3Client.send(new GetObjectCommand({
-        Bucket: bucketName,
-        Key: 'tokens.json',
-      }));
-      const data = await response.Body.transformToString();
-      return JSON.parse(data);
-   } catch{
-      return null;
-   }
+    try {
+      const response = await s3.send(new GetObjectCommand(object));
+      return JSON.parse(await response.Body!.transformToString());
+    } catch (error) {
+      if ((error as { name?: string }).name === 'NoSuchKey') return null; // nothing stored yet
+      throw error; // anything else is a real failure, not "no token"
+    }
   },
-  encryptionKey: 'your-encryption-key',
+  onDelete: async () => {
+    await s3.send(new DeleteObjectCommand(object));
+  },
+  encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
 });
 
-const oauthConfig: ZohoOauthConfig = {
-  clientId: 'your-client-id',
-  clientSecret: 'your-client-secret',
-  accountsDomain: 'accounts.zoho.com',
-  refreshToken: 'initial-refresh-token',
-};
-
-const serviceConfig = new ZohoOAuth(oauthConfig);
-const connector = new Connector(serviceConfig, storageConfig, {});
+const zoho = new Connector(new ZohoOAuth({ /* ... */ dataCenter: 'us' }), storage);
 ```
 
 ### Catalyst Cache Strategy
-> Note: This will work only on Catalyst Function/Appsail.
+> Note: This works only in Catalyst Functions and AppSail.
+
+The strategy authenticates with the incoming request's Catalyst headers, so the connector is created per request. Create the `ZohoOAuth` service once and share it.
+
 ```typescript
 import { Connector, CatalystCacheStorageStrategy, ZohoOAuth } from 'oauth-connector';
-import type { ZohoOauthConfig } from 'oauth-connector';
-import { IncomingMessage } from 'http';
 import express from 'express';
+
+const zohoService = new ZohoOAuth({
+  clientId: process.env.ZOHO_CLIENT_ID!,
+  clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+  dataCenter: 'in',
+  refreshToken: process.env.ZOHO_REFRESH_TOKEN!, // the cache entry expires; this is the long-term source
+});
 
 const app = express();
 
-app.post('/api/oauth', async (req: express.Request, res: express.Response) => {
-  const storageConfig = new CatalystCacheStorageStrategy({
-    httpReq: req as IncomingMessage,
+app.post('/api/oauth', async (req, res) => {
+  const storage = new CatalystCacheStorageStrategy({
+    httpReq: req,
     key: 'oauth-token',
     expiryInHours: 1, // Optional: 1-48, default 1
-    encryptionKey: 'your-encryption-key', // Optional
+    encryptionKey: process.env.TOKEN_ENCRYPTION_KEY, // Optional
   });
-
-  const oauthConfig: ZohoOauthConfig = {
-    clientId: 'your-client-id',
-    clientSecret: 'your-client-secret',
-    accountsDomain: 'accounts.zoho.com',
-    refreshToken: 'initial-refresh-token',
-  };
-
-  const serviceConfig = new ZohoOAuth(oauthConfig);
-  const connector = new Connector(serviceConfig, storageConfig);
+  const connector = new Connector(zohoService, storage);
 
   const token = await connector.getAccessToken();
-  res.json({ token });
+  const leads = await fetch('https://www.zohoapis.in/crm/v8/Leads', {
+    headers: { Authorization: `Zoho-oauthtoken ${token}` },
+  });
+  res.json(await leads.json());
 });
 ```
+
+If the cache can't be read (an outage, or the wrong `encryptionKey`), `getAccessToken()` throws `StorageError` and does not refresh. That stops an outage from causing a refresh on every request. Saves that fail are logged and ignored.
 
 ### Zoho data centres and multi-DC apps
 
@@ -164,8 +174,10 @@ const zoho = new ZohoOAuth({
 const connector = new Connector(zoho, storage);
 
 // OAuth callback: exchange the code at the user's data centre
-const { code, accountsServer } = ZohoOAuth.parseCallback(req.url);
-const tokens = await connector.exchangeCodeForTokens(code!, REDIRECT_URI, { accountsServer });
+const { code, accountsServer, error } = ZohoOAuth.parseCallback(req.url);
+if (error || !code) throw new Error(`Zoho authorization failed: ${error ?? 'missing code'}`);
+const tokens = await connector.exchangeCodeForTokens(code, REDIRECT_URI, { accountsServer });
+// tokens.accountsServer is stored with the token: refreshes go to the user's DC, even after a restart
 ```
 
 Unknown accounts domains throw `ConfigError`. Canada is `accounts.zohocloud.ca`. See [docs/zoho.md](./docs/zoho.md).
@@ -191,6 +203,7 @@ try {
 | `RATE_LIMITED` | Provider throttling (HTTP 429, Zoho "Access Denied") |
 | `TOKEN_REQUEST_FAILED` | Other token endpoint errors |
 | `NO_REFRESH_TOKEN` | Nothing to refresh with |
+| `STORAGE_ERROR` | Stored token could not be read (e.g. wrong `encryptionKey`, Catalyst cache outage) |
 | `TIMEOUT` / `ABORTED` / `NETWORK_ERROR` | Transport problems |
 | `INVALID_CONFIG` | Bad configuration (e.g. unknown Zoho domain) |
 
@@ -198,7 +211,7 @@ Full list: [docs/errors.md](./docs/errors.md).
 
 ## API Reference
 
-Full reference: [docs/api-reference.md](./docs/api-reference.md). Upgrading from 0.0.x: [docs/migration.md](./docs/migration.md).
+Start here: [docs/getting-started.md](./docs/getting-started.md). Full reference: [docs/api-reference.md](./docs/api-reference.md). Upgrading from 0.0.x: [docs/migration.md](./docs/migration.md).
 
 ### Connector
 
@@ -218,10 +231,14 @@ new Connector(
 
 ```typescript
 interface ConnectorOptions {
-  instanceId?: string;              // Unique ID for multi-instance support
-  backgroundSyncIntervalInSecs?: number;  // Seconds between background syncs (if provided, sync is enabled)
   graceExpiryTimeInSecs?: number;   // Seconds - refresh token when expiresAt - graceExpiryTimeInSecs is reached (default: 0, 60 recommended)
+  backgroundSyncIntervalInSecs?: number;  // Seconds between background syncs (if provided, sync is enabled)
+  onTokenRefreshed?: (token: TokenData) => void | Promise<void>;
+  onTokenError?: (error: Error) => void | Promise<void>;
+  onFetchingAccessToken?: () => void | Promise<void>;
+  logger?: LoggerLike;              // console-like ({ debug, info, warn, error }); default console
   debug?: boolean;                  // Enable debug logging
+  instanceId?: string;              // Prefix for log lines
 }
 ```
 
@@ -238,6 +255,8 @@ interface ConnectorOptions {
 
 #### Callbacks
 
+Pass them in `options` (above), or assign them later:
+
 ```typescript
 connector.onFetchingAccessToken = () => {
   console.log('Fetching token...');
@@ -248,7 +267,7 @@ connector.onTokenRefreshed = (token: TokenData) => {
   console.log('Token refreshed, expires at', new Date(token.expiresAt));
 };
 
-// Fires on failures, including background sync failures
+// Fires on failures, including code exchange and background sync failures
 connector.onTokenError = (error: Error) => {
   console.error('Token error:', error);
 };

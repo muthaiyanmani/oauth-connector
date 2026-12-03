@@ -54,15 +54,16 @@ res.redirect(connector.getAuthorizationUrl(REDIRECT_URI, ['ZohoCRM.modules.ALL']
 const { code, accountsServer, location, error } = ZohoOAuth.parseCallback(req.url);
 if (error || !code) throw new Error(error ?? 'missing code');
 const tokens = await connector.exchangeCodeForTokens(code, REDIRECT_URI, { accountsServer });
-// The exchange and later refreshes go to the user's DC (validated against the table).
-// Persist tokens.accountsServer and tokens.apiDomain with the user's tokens.
+// The exchange goes to the user's DC (validated against the table). tokens.accountsServer and
+// tokens.apiDomain are saved with the token by your storage strategy.
 
-// 3. Later / after restart
-const userConnector = new Connector(
-  new ZohoOAuth({ clientId, clientSecret, accountsDomain: saved.accountsServer, refreshToken: saved.refreshToken }),
-  storageForUser
-);
+// 3. Later / after restart: the same shared ZohoOAuth works for every user
+const userConnector = new Connector(zoho, storageForUser);
+// Refreshes read tokenData.accountsServer and go to the user's DC, whatever dataCenter `zoho` was built with.
 ```
+
+`exchangeCodeForTokens` never changes the shared `ZohoOAuth` instance, so a callback from one user
+can't redirect another user's refreshes.
 
 Enable the DCs you need in the client's **Settings** tab in the API console (Multi DC support). If you use per-DC client
 secrets, use the secret for the user's DC (otherwise expect `INVALID_CLIENT`).
@@ -85,4 +86,5 @@ as a failure and throws `InvalidGrantError`; it never caches it.
 
 ## Catalyst
 
-Use `CatalystCacheStorageStrategy` in Catalyst Functions / AppSail. See [storage.md](./storage.md#catalyst-cache).
+Use `CatalystCacheStorageStrategy` in Catalyst Functions / AppSail. Create `ZohoOAuth` once and
+a `Connector` per request. See [storage.md](./storage.md#catalyst-cache).

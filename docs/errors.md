@@ -24,7 +24,7 @@ class OAuthConnectorError extends Error {
 | `NETWORK_ERROR` | `NetworkError` | Connection failures. | yes |
 | `TIMEOUT` | `TimeoutError` | Exceeded `timeoutMs` (default 15000). Has `.timeoutMs`. | yes |
 | `ABORTED` | `AbortError` | The caller's `AbortSignal` fired. | no |
-| `STORAGE_ERROR` | `StorageError` | Reserved for storage failures. | no |
+| `STORAGE_ERROR` | `StorageError` | A stored token could not be read: the Catalyst cache failed, or the token could not be decrypted or parsed (wrong `encryptionKey`?). The SDK does not refresh in this case, so an outage can't use up the provider's refresh limit. | after fixing the store |
 | `INVALID_CONFIG` | `ConfigError` | Unknown Zoho domain/DC, invalid `expiryInHours`, missing Zoho domain. | no |
 
 ## Handling

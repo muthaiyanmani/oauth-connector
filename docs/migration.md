@@ -13,12 +13,20 @@
 | `HttpClient` errors | `Error("HTTP 500: ... - <body>")`; unparseable JSON rejected. | `HttpError` (`.status`, non-enumerable `.data`); unparseable JSON returns the raw string. |
 | Zoho `accountsDomain` | Any string, `https://` prepended. | Must be a known Zoho accounts server (host or URL); otherwise `ConfigError`. Escape hatch: `allowCustomAccountsDomain: true`. |
 | Catalyst delete | Wrote an empty string. | Real `DELETE`. |
-| Catalyst errors | Logged at DEBUG. | Logged at WARN (still not thrown). |
+| Catalyst errors | Logged at DEBUG; a failed or undecryptable read returned "no token". | Failed saves are logged at WARN and not thrown. Failed reads throw `StorageError`, so no refresh happens. |
+| Unreadable stored token (file/remote) | Raw `Error` (e.g. "Decryption failed"). | `StorageError` (`STORAGE_ERROR`), with the original error on `cause`. |
+| Zoho multi-DC refresh | Refreshes went to the configured domain, or to whichever DC the last `exchangeCodeForTokens` used on that instance. | Refreshes go to `tokenData.accountsServer`. `exchangeCodeForTokens` no longer changes the `ZohoOAuth` instance. |
+| Token file permissions | Default umask (often `0644`). | `0600`. Existing files are tightened on the next save. |
+| Error logging | A failed refresh was logged at ERROR up to three times. | Logged once by `Connector`; inner layers log at DEBUG. |
+| `exchangeCodeForTokens` failure | `onTokenError` not called. | `onTokenError` called. |
 | Background sync timer | Kept the process alive. | `unref()`'d. |
 | ESM types | `import` resolved to CJS `.d.ts`. | `import` → `.d.mts`, `require` → `.d.ts`. |
 
 New (additive): `dataCenter`, `ZohoOAuth.parseCallback`, `exchangeCodeForTokens(..., { accountsServer })`,
 `getAccessTokenResult()`, `AbortSignal` support, `TokenData.apiDomain` / `accountsServer`,
-`CatalystCacheStorageConfig.expiryInHours`, `CatalystIncomingMessage` export, Zoho helpers, error classes, `redact`.
+`CatalystCacheStorageConfig.expiryInHours`, `CatalystIncomingMessage` export, Zoho helpers, error classes, `redact`,
+`ConnectorOptions.onTokenRefreshed` / `onTokenError` / `onFetchingAccessToken` / `logger`, `RemoteStorageConfig.onDelete`,
+`LoggerLike`, and an optional third `current` argument to `OAuthService.refreshAccessToken`.
 
-Removed: nothing.
+Removed: the undocumented `setInstanceId` hook on strategies (no built-in strategy implemented it). `instanceId` still prefixes log lines.
+

@@ -14,8 +14,12 @@ new Connector(oauthService: OAuthService, storageStrategy?: StorageStrategy, opt
 |---|---|---|---|
 | `graceExpiryTimeInSecs` | `number` | `0` | Refresh when `expiresAt - grace` is reached. `60` is a good value. |
 | `backgroundSyncIntervalInSecs` | `number` | off | Check/refresh the token on an interval (unref'd timer). Long-running servers only. |
-| `instanceId` | `string` | | Log prefix; passed to strategies that implement `setInstanceId`. |
-| `debug` | `boolean` | `false` | Debug logging (secrets are always redacted). |
+| `onTokenRefreshed` | `OnTokenRefreshedCallback` | | Same as assigning the property (see Callbacks). |
+| `onTokenError` | `OnTokenErrorCallback` | | Same as assigning the property. |
+| `onFetchingAccessToken` | `OnFetchingAccessTokenCallback` | | Same as assigning the property. |
+| `logger` | `LoggerLike` | `console` | Where log lines go: anything with `debug`/`info`/`warn`/`error` (pino, winston...). Lines are redacted first. Also used by the service and strategy unless they were built with their own `Logger`. |
+| `debug` | `boolean` | `false` | Debug logging from the connector, its service and its strategy (secrets are always redacted). |
+| `instanceId` | `string` | | Prefix for log lines. |
 
 ### Methods
 
@@ -34,13 +38,15 @@ new Connector(oauthService: OAuthService, storageStrategy?: StorageStrategy, opt
 `options` for token calls is `TokenRequestOptions`: `{ signal?: AbortSignal }`. Aborting rejects that
 call with `AbortError`; a refresh shared with other callers keeps running (bounded by the timeout).
 
-### Callbacks (assignable properties)
+### Callbacks
+
+Pass them in `ConnectorOptions`, or assign the properties at any time:
 
 | Property | Signature | Fires |
 |---|---|---|
 | `onFetchingAccessToken` | `() => void \| Promise<void>` | At the start of `getAccessToken*()` / `refreshToken()`. |
 | `onTokenRefreshed` | `(token: TokenData) => void \| Promise<void>` | Once per real refresh (foreground, manual, or background). Errors thrown here are logged, not propagated. |
-| `onTokenError` | `(error: Error) => void \| Promise<void>` | When a token call fails, and when a background refresh fails. |
+| `onTokenError` | `(error: Error) => void \| Promise<void>` | When `getAccessToken*()`, `refreshToken()` or `exchangeCodeForTokens()` fails, and when a background refresh fails. |
 
 ## OAuth services
 
@@ -59,7 +65,9 @@ new ZohoOAuth(config: ZohoOauthConfig, logger?: Logger)
 | `timeoutMs` | `number?` | Token request timeout (default 15000, `0` disables). |
 | `allowCustomAccountsDomain` | `boolean?` | Skip domain validation (tests/proxies). |
 
-Extra members: `ZohoOAuth.parseCallback(urlOrQuery)` (static) and `getTokenUrl()`.
+Extra members: `ZohoOAuth.parseCallback(urlOrQuery)` (static) and `getTokenUrl()` (the configured token endpoint).
+A token with `accountsServer` (set by `exchangeCodeForTokens(..., { accountsServer })`) is always refreshed at
+that data centre, so one `ZohoOAuth` instance can serve users from every DC.
 Default scope for `getAuthorizationUrl` is `['ZohoCRM.modules.ALL']`; scopes are comma-joined.
 
 ### `GoogleOAuth` and `OAuth` (generic)
@@ -76,7 +84,8 @@ Google default scopes: `['openid', 'email', 'profile']` (space-joined).
 ### `OAuthService` (abstract, for custom providers)
 
 ```ts
-abstract refreshAccessToken(refreshToken: string, control?: RequestControlOptions): Promise<TokenData>;
+abstract refreshAccessToken(refreshToken: string, control?: RequestControlOptions, current?: TokenData | null): Promise<TokenData>;
+// `current` is the token being refreshed (from storage/cache), e.g. to read provider-specific fields
 abstract getAuthorizationUrl(redirectUri: string, scopes?: string[]): string;
 abstract exchangeCodeForTokens(code: string, redirectUri: string, control?: RequestControlOptions): Promise<TokenData>;
 protected makeTokenRequest(url, params, control?): Promise<OAuthTokenResponse>; // throws typed errors
@@ -93,7 +102,7 @@ See [storage.md](./storage.md).
 | Class | Config |
 |---|---|
 | `LocalStorageStrategy` | `{ filePath: string; encryptionKey?: string }` |
-| `RemoteStorageStrategy` | `{ onUpload(data: TokenData): Promise<void>; onDownload(): Promise<TokenData \| null>; encryptionKey?: string }` |
+| `RemoteStorageStrategy` | `{ onUpload(data: TokenData): Promise<void>; onDownload(): Promise<TokenData \| null>; onDelete?(): Promise<void>; encryptionKey?: string }` |
 | `CatalystCacheStorageStrategy` | `{ httpReq: CatalystIncomingMessage; key: string; encryptionKey?: string; expiryInHours?: number }` |
 | `StorageStrategy` (abstract) | `saveToken`, `loadToken`, `deleteToken`; helpers `encryptIfNeeded`, `decryptIfNeeded` |
 
@@ -136,7 +145,8 @@ Also exported: `BaseOAuthConfig`, `ZohoOauthConfig`, `ZohoDataCenter`, `Connecto
 |---|---|
 | `TokenManager` | The refresh engine used by `Connector`. Prefer `Connector`. |
 | `HttpClient` | Zero-dependency HTTP client with timeout (`DEFAULT_TIMEOUT_MS` = 15000) and AbortSignal; rejects non-2xx with `HttpError`. |
-| `Logger`, `LogLevel` | Console logger with redaction. |
+| `Logger`, `LogLevel` | Levelled logger with redaction: `new Logger(level?, prefix?, sink?: LoggerLike)`. |
+| `LoggerLike` (type) | `{ debug, info, warn, error }`, e.g. `console` or pino. |
 | `EncryptionService` | AES-256-GCM with scrypt key derivation. |
 | `redact(str)` | Mask `client_secret`, `refresh_token`, `access_token`, `code`, bearer tokens. |
 

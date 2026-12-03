@@ -49,7 +49,8 @@ Connector(oauthService, storageStrategy?, options?)
   ├─ oauthService:     ZohoOAuth | GoogleOAuth | OAuth (generic) | your subclass of OAuthService
   ├─ storageStrategy:  undefined (memory only) | LocalStorageStrategy | RemoteStorageStrategy
   │                    | CatalystCacheStorageStrategy | your subclass of StorageStrategy
-  └─ options:          { graceExpiryTimeInSecs?, backgroundSyncIntervalInSecs?, instanceId?, debug? }
+  └─ options:          { graceExpiryTimeInSecs?, backgroundSyncIntervalInSecs?, onTokenRefreshed?,
+                         onTokenError?, onFetchingAccessToken?, logger?, debug?, instanceId? }
 
 await connector.getAccessToken({ signal? })        -> string
 await connector.getAccessTokenResult({ signal? })  -> { accessToken, tokenData, refreshed }
@@ -57,7 +58,7 @@ await connector.refreshToken({ signal? })          -> TokenData (force refresh)
 await connector.exchangeCodeForTokens(code, redirectUri, { accountsServer?, signal? }) -> TokenData
 connector.getAuthorizationUrl(redirectUri, scopes?) -> string
 await connector.getTokenData() / deleteToken()
-connector.onTokenRefreshed / onTokenError / onFetchingAccessToken   (assignable callbacks)
+connector.onTokenRefreshed / onTokenError / onFetchingAccessToken   (also assignable after construction)
 connector.destroy()                                 (stops background sync, clears cache)
 ```
 
@@ -107,13 +108,14 @@ import { Connector, RemoteStorageStrategy, GoogleOAuth, type TokenData } from 'o
 
 const storage = new RemoteStorageStrategy({
   onUpload: async (data: TokenData) => {
-    // data is null when deleteToken() is called
-    if (data === null) await redis.del('oauth:google');
-    else await redis.set('oauth:google', JSON.stringify(data));
+    await redis.set('oauth:google', JSON.stringify(data));
   },
   onDownload: async () => {
-    const raw = await redis.get('oauth:google');
+    const raw = await redis.get('oauth:google'); // throw on store failure; null only when nothing is stored
     return raw ? (JSON.parse(raw) as TokenData) : null;
+  },
+  onDelete: async () => {
+    await redis.del('oauth:google'); // optional; without it deleteToken() calls onUpload(null)
   },
   encryptionKey: process.env.TOKEN_ENCRYPTION_KEY, // stored value becomes { _encrypted, _data }
 });
@@ -135,6 +137,8 @@ const connector = new Connector(
 ```ts
 import { Connector, CatalystCacheStorageStrategy, ZohoOAuth } from 'oauth-connector';
 
+const zohoService = new ZohoOAuth({ /* ... */ dataCenter: 'in' }); // once, module scope
+
 app.get('/api/leads', async (req, res) => {
   const storage = new CatalystCacheStorageStrategy({
     httpReq: req,              // the incoming Catalyst request (carries x-zc-* headers)
@@ -142,14 +146,16 @@ app.get('/api/leads', async (req, res) => {
     expiryInHours: 1,          // 1..48, default 1
     encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
   });
-  const connector = new Connector(new ZohoOAuth({ /* ... */ dataCenter: 'in' }), storage);
-  res.json({ token: await connector.getAccessToken() });
+  const connector = new Connector(zohoService, storage); // per request: the strategy needs req
+  const token = await connector.getAccessToken();
+  // ...call Zoho with `Zoho-oauthtoken ${token}`; never send the token to the client
 });
 ```
 
 Outside the Catalyst runtime (missing `X_ZOHO_CATALYST_CONSOLE_URL`, `CATALYST_PROJECT_ID`, or the
 `x-zc-user-cred-token` / `x-zc-project-key` headers) this strategy is a **silent no-op**: tokens live in
-memory only. Cache failures are logged at WARN and never thrown. Because the cache entry expires
+memory only. A failed save is logged at WARN. A failed read (cache error, or a wrong `encryptionKey`)
+throws `StorageError` instead of refreshing on every request. Because the cache entry expires
 (default 1 h), always also pass `refreshToken` in the ZohoOAuth config.
 
 ### 5. Generic OAuth 2.0 provider
@@ -186,8 +192,8 @@ const connector = new Connector(
 const { code, accountsServer, error } = ZohoOAuth.parseCallback(req.url);
 if (error || !code) throw new Error(error ?? 'missing code');
 const tokens = await connector.exchangeCodeForTokens(code, REDIRECT_URI, { accountsServer });
-// tokens.accountsServer / tokens.apiDomain: persist them. On restart, create ZohoOAuth with
-// accountsDomain: tokens.accountsServer and call APIs on tokens.apiDomain.
+// tokens.accountsServer / tokens.apiDomain are stored with the token. Later refreshes (even after a
+// restart, with a shared ZohoOAuth for every user) go to tokens.accountsServer. Call APIs on tokens.apiDomain.
 ```
 
 - Zoho scopes are comma-separated (handled for you): `getAuthorizationUrl(uri, ['ZohoCRM.modules.ALL', 'ZohoCRM.users.READ'])`.
@@ -210,7 +216,7 @@ All errors extend `OAuthConnectorError` (which extends `Error`) and have `code`,
 | `ABORTED` | `AbortError` | Your `AbortSignal` fired. | None. |
 | `NETWORK_ERROR` | `NetworkError` | DNS / connection failure. | Retry with backoff. |
 | `HTTP_ERROR` | `HttpError` | Non-2xx from a non-token endpoint (e.g. Catalyst cache). | Body is on non-enumerable `error.data`. |
-| `STORAGE_ERROR` | `StorageError` | Reserved for storage failures. | |
+| `STORAGE_ERROR` | `StorageError` | A stored token could not be read (Catalyst cache failure, or it can't be decrypted or parsed: wrong `encryptionKey`?). | Fix the store or key; the SDK doesn't refresh in this case. |
 | `INVALID_CONFIG` | `ConfigError` | Bad config (unknown Zoho domain, bad `expiryInHours`). | Fix configuration. |
 
 ```ts
@@ -225,7 +231,7 @@ try {
 }
 ```
 
-`onTokenError` fires for foreground failures **and** background-sync failures.
+`onTokenError` fires for foreground failures (including `exchangeCodeForTokens`) **and** background-sync failures.
 `onTokenRefreshed` fires **once per real refresh** (never on cache hits).
 
 ## Do
@@ -235,6 +241,8 @@ try {
 - Set `graceExpiryTimeInSecs` (e.g. `60`) so tokens are refreshed shortly before they expire.
 - Handle `INVALID_GRANT` by prompting re-authorization; branch on `error.code`, not `error.message`.
 - Pass an `AbortSignal` from your request context when you need to stop waiting.
+- Pass `logger` (pino, winston, console) in options to route SDK logs; `debug: true` covers the service and storage too.
+- Start from `docs/getting-started.md` when the user has no refresh token yet.
 - Persist `tokenData.accountsServer` / `tokenData.apiDomain` for Zoho multi-DC users.
 - Use `encryptionKey` for any storage that leaves the process (file, Redis, S3, Catalyst cache).
 - Call `connector.destroy()` on shutdown if you enabled `backgroundSyncIntervalInSecs`.
