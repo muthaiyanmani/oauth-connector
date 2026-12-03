@@ -17,6 +17,16 @@ export abstract class StorageStrategy {
   }
 
   /**
+   * Use the connector's logger, unless this strategy was given its own.
+   * @internal
+   */
+  attachLogger(logger: Logger): void {
+    if (this.logger === defaultLogger) {
+      this.logger = logger;
+    }
+  }
+
+  /**
    * Save token data
    */
   abstract saveToken(tokenData: TokenData): Promise<void>;

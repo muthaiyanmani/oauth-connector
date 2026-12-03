@@ -40,8 +40,12 @@ By participating in this project, you agree to maintain a respectful and inclusi
    ```bash
    npm run lint
    npm run format:check
+   npm run typecheck
+   npm test
    npm run build
+   npm run check:package
    ```
+   Add a changeset for user-facing changes: `npm run changeset`.
 
 4. **Commit your changes**
    - Use clear, descriptive commit messages
@@ -98,7 +102,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 ## Documentation
 
-- Update README.md if adding new features
+- Update README.md, `AGENTS.md` and `docs/` if adding or changing public API (they ship in the npm package)
 - Add code examples for new functionality
 - Update type definitions and JSDoc comments
 - Keep examples in the `examples/` directory up to date
@@ -106,7 +110,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 ## Review Process
 
 1. All PRs require at least one approval
-2. CI checks must pass (lint, build, tests)
+2. CI checks must pass (lint, format, typecheck, tests, build, publint, attw) on Node 20, 22 and 24
 3. Code review feedback should be addressed
 4. Maintainers will merge when ready
 

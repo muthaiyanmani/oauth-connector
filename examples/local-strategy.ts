@@ -7,14 +7,14 @@ import type { ZohoOauthConfig } from 'oauth-connector';
 async function example() {
   const persistenceConfig = new LocalStorageStrategy({
     filePath: './token.json',
-    encryptionKey: '123z2DSDW',
+    encryptionKey: process.env.TOKEN_ENCRYPTION_KEY, // never hard-code keys
   });
 
   const oauthConfig: ZohoOauthConfig = {
-    clientId: 'your-client-id',
-    clientSecret: 'your-client-secret',
-    accountsDomain: 'accounts.zoho.com', // or 'accounts.zoho.eu', 'accounts.zoho.in', etc.
-    refreshToken: 'initial-refresh-token',
+    clientId: process.env.ZOHO_CLIENT_ID!,
+    clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+    dataCenter: 'us', // us | eu | in | au | jp | ca | sa | uk | ae | sg (or accountsDomain: 'accounts.zoho.com')
+    refreshToken: process.env.ZOHO_REFRESH_TOKEN,
   };
 
   const serviceConfig = new ZohoOAuth(oauthConfig);
@@ -42,7 +42,7 @@ async function example() {
 
   try {
     const token = await connector.getAccessToken();
-    console.log('Access token:', token);
+    console.log('Got access token of length', token.length); // don't log tokens
   } catch (error) {
     console.error('Error:', error);
   } finally {
