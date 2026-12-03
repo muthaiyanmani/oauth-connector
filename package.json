@@ -1,6 +1,6 @@
 {
   "name": "oauth-connector",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zoho-aware OAuth 2.0 token manager for Node.js: automatic refresh (single-flight), typed errors, Zoho multi-DC, and pluggable storage (memory, file, remote, Zoho Catalyst Cache).",
   "type": "commonjs",
   "main": "./dist/index.js",

@@ -1,5 +1,11 @@
 # oauth-connector
 
+## 0.1.1
+
+### Patch Changes
+
+- cb09549: Docs: README usage walkthrough (generic OAuth, storage strategies, Zoho, Zoho with storage, Catalyst Cache) and simpler quick-start snippets in AGENTS.md and docs/getting-started.md.
+
 ## 0.1.0
 
 ### Minor Changes
