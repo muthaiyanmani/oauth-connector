@@ -27,12 +27,83 @@ A zero-dependency Node.js SDK for OAuth 2.0 token management: automatic single-f
 npm install oauth-connector
 ```
 
-## Quick Start
+## Usage
+
+Every example follows the same three steps:
+
+1. Create an **auth** object that describes your OAuth app.
+2. Create a **connector** from it, plus a storage strategy if you want tokens saved.
+3. Call **`getAccessToken()`** before each API call. The connector caches the token and refreshes it when it expires.
+
+No refresh token yet? **[Getting started](./docs/getting-started.md)** shows how to get one (Zoho Self Client or the full authorization-code flow).
+
+### 1. OAuth (any OAuth 2.0 provider)
+
+```typescript
+import { Connector, OAuth } from 'oauth-connector';
+
+const auth = new OAuth({
+  clientId: process.env.CLIENT_ID!,
+  clientSecret: process.env.CLIENT_SECRET!,
+  authUrl: 'https://provider.example.com/oauth/authorize',
+  refreshUrl: 'https://provider.example.com/oauth/token',
+  refreshToken: process.env.REFRESH_TOKEN!,
+});
+
+const connector = new Connector(auth);
+
+const token = await connector.getAccessToken();
+
+await fetch('https://api.provider.example.com/me', {
+  headers: { Authorization: `Bearer ${token}` },
+});
+```
+
+### 2. OAuth with a storage strategy
+
+Without storage, the access token lives in memory and is fetched again after a restart. Add a storage strategy to keep it.
+
+**Local file**
+
+```typescript
+import { Connector, OAuth, LocalStorageStrategy } from 'oauth-connector';
+
+const auth = new OAuth({ /* same as above */ });
+
+const storage = new LocalStorageStrategy({
+  filePath: './.tokens/token.json',                // add to .gitignore
+  encryptionKey: process.env.TOKEN_ENCRYPTION_KEY, // optional, recommended
+});
+
+const connector = new Connector(auth, storage);
+const token = await connector.getAccessToken();
+```
+
+**Remote (database, Redis, S3...)**
+
+```typescript
+import { Connector, OAuth, RemoteStorageStrategy } from 'oauth-connector';
+
+const auth = new OAuth({ /* same as above */ });
+
+const storage = new RemoteStorageStrategy({
+  onUpload: async tokenData => db.tokens.save('my-app', tokenData),
+  onDownload: async () => db.tokens.find('my-app'), // TokenData, or null if nothing saved
+  onDelete: async () => db.tokens.remove('my-app'),
+  encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
+});
+
+const connector = new Connector(auth, storage);
+const token = await connector.getAccessToken();
+```
+
+### 3. Zoho
+
+`ZohoOAuth` already knows Zoho's URLs. Just pick your data centre.
 
 ```typescript
 import { Connector, ZohoOAuth } from 'oauth-connector';
 
-// 1. Describe your Zoho app
 const zohoAuth = new ZohoOAuth({
   clientId: process.env.ZOHO_CLIENT_ID!,
   clientSecret: process.env.ZOHO_CLIENT_SECRET!,
@@ -40,10 +111,8 @@ const zohoAuth = new ZohoOAuth({
   refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
 });
 
-// 2. Create the connector once and reuse it
 const zoho = new Connector(zohoAuth);
 
-// 3. Get a fresh token whenever you call Zoho
 const token = await zoho.getAccessToken();
 
 await fetch('https://www.zohoapis.com/crm/v8/Leads', {
@@ -51,9 +120,62 @@ await fetch('https://www.zohoapis.com/crm/v8/Leads', {
 });
 ```
 
-That's it. The token is cached and refreshed for you when it expires.
+### 4. Zoho with a storage strategy
 
-No refresh token yet? **[Getting started](./docs/getting-started.md)** shows how to get one (Zoho Self Client or the full authorization-code flow) and how to call the API on the user's data centre.
+Same storage strategies as above.
+
+```typescript
+import { Connector, ZohoOAuth, LocalStorageStrategy, RemoteStorageStrategy } from 'oauth-connector';
+
+const zohoAuth = new ZohoOAuth({ /* same as above */ });
+
+// Local file
+const zoho = new Connector(
+  zohoAuth,
+  new LocalStorageStrategy({ filePath: './.tokens/zoho.json' })
+);
+
+// or remote
+const zohoRemote = new Connector(
+  zohoAuth,
+  new RemoteStorageStrategy({
+    onUpload: async tokenData => db.tokens.save('zoho', tokenData),
+    onDownload: async () => db.tokens.find('zoho'),
+    onDelete: async () => db.tokens.remove('zoho'),
+  })
+);
+
+const token = await zoho.getAccessToken();
+```
+
+### 5. Zoho Catalyst (save tokens in Catalyst Cache)
+
+This works only inside Catalyst Functions and AppSail. The cache is accessed with the incoming request's credentials, so the connector is created inside the handler. Keep `zohoAuth` outside it.
+
+```typescript
+import { Connector, ZohoOAuth, CatalystCacheStorageStrategy } from 'oauth-connector';
+
+const zohoAuth = new ZohoOAuth({
+  clientId: process.env.ZOHO_CLIENT_ID!,
+  clientSecret: process.env.ZOHO_CLIENT_SECRET!,
+  dataCenter: 'in',
+  refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
+});
+
+app.get('/leads', async (req, res) => {
+  const storage = new CatalystCacheStorageStrategy({
+    httpReq: req,
+    key: 'zoho-token',
+  });
+  const zoho = new Connector(zohoAuth, storage);
+
+  const token = await zoho.getAccessToken();
+  const leads = await fetch('https://www.zohoapis.in/crm/v8/Leads', {
+    headers: { Authorization: `Zoho-oauthtoken ${token}` },
+  });
+  res.json(await leads.json());
+});
+```
 
 ### Options and callbacks
 
@@ -77,100 +199,6 @@ const zoho = new Connector(service, storage, {
 A service or strategy built without its own logger uses the logger of the first connector it is
 passed to. When several connectors share one service, pass a `Logger` to the service directly if
 you need different output.
-
-### Local File Strategy
-
-```typescript
-import { Connector, LocalStorageStrategy, ZohoOAuth } from 'oauth-connector';
-
-const storage = new LocalStorageStrategy({
-  filePath: './.tokens/zoho.json', // written with 0600 permissions; add to .gitignore
-  encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
-});
-
-const zoho = new Connector(
-  new ZohoOAuth({
-    clientId: process.env.ZOHO_CLIENT_ID!,
-    clientSecret: process.env.ZOHO_CLIENT_SECRET!,
-    dataCenter: 'us',
-    refreshToken: process.env.ZOHO_REFRESH_TOKEN!,
-  }),
-  storage
-);
-
-const token = await zoho.getAccessToken();
-```
-
-### Remote Strategy
-
-Store tokens anywhere (S3, Redis, a database) with three callbacks:
-
-```typescript
-import { Connector, RemoteStorageStrategy, ZohoOAuth } from 'oauth-connector';
-import type { TokenData } from 'oauth-connector';
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
-
-const s3 = new S3Client({ region: 'us-east-1' });
-const object = { Bucket: 'my-token-bucket', Key: 'tokens.json' };
-
-const storage = new RemoteStorageStrategy({
-  onUpload: async (tokenData: TokenData) => {
-    await s3.send(new PutObjectCommand({ ...object, Body: JSON.stringify(tokenData) }));
-  },
-  onDownload: async (): Promise<TokenData | null> => {
-    try {
-      const response = await s3.send(new GetObjectCommand(object));
-      return JSON.parse(await response.Body!.transformToString());
-    } catch (error) {
-      if ((error as { name?: string }).name === 'NoSuchKey') return null; // nothing stored yet
-      throw error; // anything else is a real failure, not "no token"
-    }
-  },
-  onDelete: async () => {
-    await s3.send(new DeleteObjectCommand(object));
-  },
-  encryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
-});
-
-const zoho = new Connector(new ZohoOAuth({ /* ... */ dataCenter: 'us' }), storage);
-```
-
-### Catalyst Cache Strategy
-> Note: This works only in Catalyst Functions and AppSail.
-
-The strategy authenticates with the incoming request's Catalyst headers, so the connector is created per request. Create the `ZohoOAuth` service once and share it.
-
-```typescript
-import { Connector, CatalystCacheStorageStrategy, ZohoOAuth } from 'oauth-connector';
-import express from 'express';
-
-const zohoService = new ZohoOAuth({
-  clientId: process.env.ZOHO_CLIENT_ID!,
-  clientSecret: process.env.ZOHO_CLIENT_SECRET!,
-  dataCenter: 'in',
-  refreshToken: process.env.ZOHO_REFRESH_TOKEN!, // the cache entry expires; this is the long-term source
-});
-
-const app = express();
-
-app.post('/api/oauth', async (req, res) => {
-  const storage = new CatalystCacheStorageStrategy({
-    httpReq: req,
-    key: 'oauth-token',
-    expiryInHours: 1, // Optional: 1-48, default 1
-    encryptionKey: process.env.TOKEN_ENCRYPTION_KEY, // Optional
-  });
-  const connector = new Connector(zohoService, storage);
-
-  const token = await connector.getAccessToken();
-  const leads = await fetch('https://www.zohoapis.in/crm/v8/Leads', {
-    headers: { Authorization: `Zoho-oauthtoken ${token}` },
-  });
-  res.json(await leads.json());
-});
-```
-
-If the cache can't be read (an outage, or the wrong `encryptionKey`), `getAccessToken()` throws `StorageError` and does not refresh. That stops an outage from causing a refresh on every request. Saves that fail are logged and ignored.
 
 ### Zoho data centres and multi-DC apps
 
