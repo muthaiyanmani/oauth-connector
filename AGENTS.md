@@ -263,6 +263,7 @@ try {
 | Symptom | Cause / fix |
 |---|---|
 | `INVALID_GRANT` right after setup | Zoho grant codes expire in ~2 min and are single-use; regenerate and exchange immediately. Or the refresh token was revoked (password change, 21st refresh token, Connected Apps). |
+| Self Client code exchange fails on the redirect URI | Self Clients have no redirect URI: call `exchangeCodeForTokens(code, '')` so `redirect_uri` is left out. |
 | `INVALID_CONFIG: "..." is not a known Zoho accounts server` | Typo or unsupported DC; use `dataCenter`. Canada is `accounts.zohocloud.ca`. |
 | `INVALID_CLIENT` for EU/IN users | Multi-DC app with per-DC secrets: use the secret for that DC. |
 | `RATE_LIMITED` / "Access Denied" | More than 10 refreshes per 10 min: you are creating many Connectors or not persisting tokens. |

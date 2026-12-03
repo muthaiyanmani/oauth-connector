@@ -47,7 +47,8 @@ const connector = new Connector(
   })
 );
 
-const tokens = await connector.exchangeCodeForTokens(process.argv[2], 'https://www.zoho.com');
+// Self Clients have no redirect URI: pass '' and the SDK leaves redirect_uri out of the request
+const tokens = await connector.exchangeCodeForTokens(process.argv[2], '');
 console.log('ZOHO_REFRESH_TOKEN=' + tokens.refreshToken); // shown once: put it in your secret manager
 ```
 
@@ -64,7 +65,8 @@ import { Connector, ZohoOAuth, RemoteStorageStrategy } from 'oauth-connector';
 
 const REDIRECT_URI = 'https://your-app.example.com/oauth/zoho/callback';
 
-const zoho = new ZohoOAuth({
+// One service for the whole app (safe to share: each user's DC is kept on their token)
+export const zohoService = new ZohoOAuth({
   clientId: process.env.ZOHO_CLIENT_ID!,
   clientSecret: process.env.ZOHO_CLIENT_SECRET!,
   dataCenter: 'us', // used for the consent screen; each user's own DC is used after that
@@ -74,7 +76,7 @@ const app = express();
 
 // 1. Send the user to Zoho's consent screen
 app.get('/oauth/zoho/start', (_req, res) => {
-  res.redirect(zoho.getAuthorizationUrl(REDIRECT_URI, ['ZohoCRM.modules.ALL']));
+  res.redirect(zohoService.getAuthorizationUrl(REDIRECT_URI, ['ZohoCRM.modules.ALL']));
 });
 
 // 2. Zoho redirects back with ?code=...&accounts-server=...
@@ -104,7 +106,7 @@ lives longer than one request.
 
 ```ts
 // zoho.ts
-import { Connector, ZohoOAuth } from 'oauth-connector';
+import { Connector, ZohoOAuth, isOAuthConnectorError } from 'oauth-connector';
 
 export const zoho = new Connector(
   new ZohoOAuth({
@@ -116,7 +118,8 @@ export const zoho = new Connector(
   undefined, // no storage: the access token lives in memory, the refresh token comes from env
   {
     graceExpiryTimeInSecs: 60, // refresh a minute before expiry
-    onTokenError: error => console.error('Zoho token error', error.code),
+    onTokenError: error =>
+      console.error('Zoho token error', isOAuthConnectorError(error) ? error.code : error.message),
   }
 );
 ```
@@ -133,7 +136,7 @@ export function connectorFor(userId: string): Connector {
   let connector = connectors.get(userId);
   if (!connector) {
     connector = new Connector(
-      zoho, // the shared ZohoOAuth from step 2 (safe to share)
+      zohoService, // the shared ZohoOAuth from step 2
       new RemoteStorageStrategy({
         onUpload: async tokens => db.oauthTokens.upsert(userId, tokens),
         onDownload: async () => db.oauthTokens.find(userId), // TokenData or null
@@ -192,7 +195,8 @@ All codes: [errors.md](./errors.md).
 - Reuse connectors. Zoho allows only 10 refreshes per refresh token per 10 minutes.
 - Use `encryptionKey` for any storage outside the process (file, database, Redis, Catalyst Cache).
 - Pass `logger` (for example your pino instance) to send the SDK's logs to your log pipeline.
-  Secrets are redacted before they reach it.
+  Secrets are redacted before they reach it. A shared service (like `zohoService`) logs through the
+  first connector it was given to; pass it its own `Logger` if that matters.
 - Using `backgroundSyncIntervalInSecs`? Call `connector.destroy()` on shutdown.
 
 ## Google and other providers

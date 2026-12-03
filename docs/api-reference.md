@@ -17,7 +17,7 @@ new Connector(oauthService: OAuthService, storageStrategy?: StorageStrategy, opt
 | `onTokenRefreshed` | `OnTokenRefreshedCallback` | | Same as assigning the property (see Callbacks). |
 | `onTokenError` | `OnTokenErrorCallback` | | Same as assigning the property. |
 | `onFetchingAccessToken` | `OnFetchingAccessTokenCallback` | | Same as assigning the property. |
-| `logger` | `LoggerLike` | `console` | Where log lines go: anything with `debug`/`info`/`warn`/`error` (pino, winston...). Lines are redacted first. Also used by the service and strategy unless they were built with their own `Logger`. |
+| `logger` | `LoggerLike` | `console` | Where log lines go: anything with `debug`/`info`/`warn`/`error` (pino, winston...). Lines are redacted first. Also used by the service and strategy unless they were built with their own `Logger`. A service shared by several connectors keeps the first connector's logger. |
 | `debug` | `boolean` | `false` | Debug logging from the connector, its service and its strategy (secrets are always redacted). |
 | `instanceId` | `string` | | Prefix for log lines. |
 

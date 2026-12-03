@@ -38,7 +38,7 @@ client secret being sent to a mistyped or attacker-controlled host. Use
 
 ```ts
 const connector = new Connector(new ZohoOAuth({ clientId, clientSecret, dataCenter: 'in' }), storage);
-const tokens = await connector.exchangeCodeForTokens(grantCode, REDIRECT_URI); // the redirect URI registered for the client
+const tokens = await connector.exchangeCodeForTokens(grantCode, ''); // Self Clients have no redirect URI: '' omits it
 // tokens.refreshToken: store it (secret manager / env); Zoho shows it only once
 ```
 

@@ -58,14 +58,23 @@ No refresh token yet? **[Getting started](./docs/getting-started.md)** shows how
 Everything can be passed in one options object:
 
 ```typescript
+import { Connector, isOAuthConnectorError } from 'oauth-connector';
+
 const zoho = new Connector(service, storage, {
   graceExpiryTimeInSecs: 60,       // refresh 60 s before expiry
-  onTokenRefreshed: token => audit('zoho token refreshed', token.expiresAt),
-  onTokenError: error => alert(error.code), // e.g. INVALID_GRANT: ask the user to reconnect
+  onTokenRefreshed: token => console.log('refreshed, expires', new Date(token.expiresAt)),
+  onTokenError: error => {
+    // e.g. INVALID_GRANT: ask the user to reconnect
+    console.error('token error', isOAuthConnectorError(error) ? error.code : error.message);
+  },
   logger: pino(),                   // any console-like logger; secrets are redacted first
   debug: true,                      // debug lines from the connector, service and storage
 });
 ```
+
+A service or strategy built without its own logger uses the logger of the first connector it is
+passed to. When several connectors share one service, pass a `Logger` to the service directly if
+you need different output.
 
 ### Local File Strategy
 
