@@ -179,6 +179,20 @@ describe('accounts-server handling', () => {
     expect(zoho.getTokenUrl()).toBe(`${appDc.url}/oauth/v2/token`);
   });
 
+  it('leaves redirect_uri out when it is empty (Self Client)', async () => {
+    const zoho = new ZohoOAuth(
+      {
+        clientId: 'c',
+        clientSecret: 's',
+        accountsDomain: userDc.url,
+        allowCustomAccountsDomain: true,
+      },
+      quietLogger()
+    );
+    await zoho.exchangeCodeForTokens('code', '');
+    expect(userDc.requests[0].body).not.toContain('redirect_uri');
+  });
+
   it('rejects an accounts-server that is not a Zoho data centre', async () => {
     const zoho = new ZohoOAuth(
       { clientId: 'c', clientSecret: 's', dataCenter: 'us' },

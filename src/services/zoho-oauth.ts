@@ -140,13 +140,16 @@ export class ZohoOAuth extends OAuthService {
 
     const tokenUrl = this.tokenUrlFor(options.accountsServer);
 
-    const params = {
+    const params: Record<string, string> = {
       grant_type: 'authorization_code',
       client_id: this.zohoConfig.clientId,
       client_secret: this.zohoConfig.clientSecret,
-      redirect_uri: redirectUri,
       code,
     };
+    // Self Client codes have no redirect URI; pass '' to leave it out
+    if (redirectUri) {
+      params.redirect_uri = redirectUri;
+    }
 
     const response = await this.makeTokenRequest(tokenUrl, params, {
       signal: options.signal,

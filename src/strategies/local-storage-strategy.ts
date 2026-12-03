@@ -29,9 +29,12 @@ export class LocalStorageStrategy extends StorageStrategy {
       const dir = dirname(this.filePath);
       await fs.mkdir(dir, { recursive: true });
 
-      // Owner-only: the file holds a refresh token. chmod also tightens files written by older versions.
+      // Owner-only: the file holds a refresh token
       await fs.writeFile(this.filePath, encrypted, { encoding: 'utf8', mode: 0o600 });
-      await fs.chmod(this.filePath, 0o600);
+      // Also tighten files written by older versions; best-effort (EPERM on foreign-owned files, some mounts)
+      await fs.chmod(this.filePath, 0o600).catch((error: Error) => {
+        this.logger.warn(`Could not restrict permissions on ${this.filePath}: ${error.message}`);
+      });
       this.logger.debug('Token saved successfully');
     } catch (error) {
       this.logger.error(

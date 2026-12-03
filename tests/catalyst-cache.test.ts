@@ -129,6 +129,12 @@ describe('CatalystCacheStorageStrategy', () => {
     await expect(strategy.loadToken()).rejects.toBeInstanceOf(StorageError);
   });
 
+  it('treats a success response without data as a missing key', async () => {
+    server.setHandler((_req, res) => json(res, 200, { status: 'success', data: null }));
+    const strategy = new CatalystCacheStorageStrategy({ httpReq, key: 'k' }, quietLogger());
+    await expect(strategy.loadToken()).resolves.toBeNull();
+  });
+
   it('reports a token it cannot decrypt instead of treating it as missing', async () => {
     const writer = new CatalystCacheStorageStrategy(
       { httpReq, key: 'k', encryptionKey: 'right-key' },

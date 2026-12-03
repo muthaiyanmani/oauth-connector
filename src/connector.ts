@@ -48,8 +48,9 @@ export class Connector {
     // Setup logger
     const logLevel = options.debug ? LogLevel.DEBUG : LogLevel.INFO;
     this.logger = new Logger(logLevel, options.instanceId, options.logger);
-    oauthService.attachLogger(this.logger);
-    storageStrategy?.attachLogger(this.logger);
+    // Optional calls: plain-object strategies and mocks don't extend the base classes
+    oauthService.attachLogger?.(this.logger);
+    storageStrategy?.attachLogger?.(this.logger);
 
     // Create token manager
     const backgroundSyncIntervalInSecs = options.backgroundSyncIntervalInSecs;

@@ -18,10 +18,10 @@ function errorMessage(error: unknown): string {
  */
 interface CatalystCacheResponse {
   status: string;
-  data: {
+  data?: {
     cache_name: string;
     cache_value: string | null;
-  };
+  } | null;
 }
 
 /**
@@ -122,17 +122,11 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
     try {
       const fullUrl = `${apiUrl}?cacheKey=${encodeURIComponent(key)}`;
       const response = await this.httpClient.get<CatalystCacheResponse>(fullUrl, reqHeaders);
-
-      if (response.data && response.data.status === 'success' && response.data.data) {
-        return response.data.data.cache_value;
-      }
-      throw new StorageError('Unexpected Catalyst cache response');
+      // A missing key is a 2xx with no data/cache_value (zcatalyst-sdk-node treats it the same way)
+      return response.data?.data?.cache_value ?? null;
     } catch (error) {
       if (error instanceof HttpError && error.status === 404) {
         return null;
-      }
-      if (error instanceof StorageError) {
-        throw error;
       }
       throw new StorageError(`Failed to read Catalyst cache: ${errorMessage(error)}`, error);
     }

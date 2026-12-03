@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Connector, InvalidGrantError, OAuth, TokenData } from '../src';
+import { Connector, InvalidGrantError, OAuth, StorageStrategy, TokenData } from '../src';
 import { json, MockServer, startMockServer, tokenOk } from './helpers/mock-server';
 import { REFRESH, SECRET, genericService } from './helpers/fixtures';
 
@@ -80,5 +80,41 @@ describe('ConnectorOptions logger', () => {
     const connector = new Connector(service, undefined, { logger });
     await expect(connector.getAccessToken()).rejects.toBeInstanceOf(InvalidGrantError);
     expect(errors).toHaveLength(1);
+  });
+});
+
+describe('ConnectorOptions compatibility', () => {
+  it('accepts a plain-object storage strategy', async () => {
+    let stored: TokenData | null = null;
+    const storage = {
+      saveToken: async (t: TokenData) => void (stored = t),
+      loadToken: async () => stored,
+      deleteToken: async () => void (stored = null),
+    } as unknown as StorageStrategy;
+    const connector = new Connector(genericService(server.url), storage);
+    expect(await connector.getAccessToken()).toBe('AT1');
+    expect(stored).not.toBeNull();
+  });
+
+  it('a shared service keeps the logger of the first connector that uses it', async () => {
+    const first: string[] = [];
+    const second: string[] = [];
+    const sinkFor = (lines: string[]) => {
+      const push = (line: unknown): number => lines.push(String(line));
+      return { debug: push, info: push, warn: push, error: push };
+    };
+    const service = new OAuth({
+      clientId: 'client-id',
+      clientSecret: SECRET,
+      authUrl: `${server.url}/auth`,
+      refreshUrl: `${server.url}/oauth/v2/token`,
+      refreshToken: REFRESH,
+    });
+    new Connector(service, undefined, { debug: true, logger: sinkFor(first) });
+    const b = new Connector(service, undefined, { debug: true, logger: sinkFor(second) });
+    await b.getAccessToken();
+
+    expect(first.some(line => line.includes('Making token request'))).toBe(true);
+    expect(second.some(line => line.includes('Making token request'))).toBe(false);
   });
 });
