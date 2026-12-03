@@ -1,6 +1,7 @@
 import { StorageStrategy } from './storage-strategy';
 import { TokenData, RemoteStorageConfig } from '../types';
 import { Logger } from '../utils/logger';
+import { StorageError } from '../errors';
 
 /**
  * Remote storage strategy
@@ -8,11 +9,13 @@ import { Logger } from '../utils/logger';
 export class RemoteStorageStrategy extends StorageStrategy {
   private onUpload: (data: TokenData) => Promise<void>;
   private onDownload: () => Promise<TokenData | null>;
+  private onDelete?: () => Promise<void>;
 
   constructor(config: RemoteStorageConfig, logger?: Logger) {
     super(config.encryptionKey, logger);
     this.onUpload = config.onUpload;
     this.onDownload = config.onDownload;
+    this.onDelete = config.onDelete;
   }
 
   /**
@@ -62,39 +65,34 @@ export class RemoteStorageStrategy extends StorageStrategy {
       // Check if data is encrypted (has our special marker)
       const encryptedData = tokenData as unknown as { _encrypted?: boolean; _data?: string };
       if (this.encryptionKey && encryptedData._encrypted && encryptedData._data) {
-        try {
-          const decrypted = await this.decryptIfNeeded(encryptedData._data);
-          const parsed = JSON.parse(decrypted) as TokenData;
-          this.logger.debug('Token decrypted and loaded from remote storage successfully');
-          return parsed;
-        } catch (error) {
-          this.logger.error(
-            `Failed to decrypt token: ${error instanceof Error ? error.message : 'Unknown error'}`
-          );
-          throw error;
-        }
+        const decrypted = await this.decryptIfNeeded(encryptedData._data);
+        const parsed = JSON.parse(decrypted) as TokenData;
+        this.logger.debug('Token decrypted and loaded from remote storage successfully');
+        return parsed;
       }
 
       // Not encrypted or no encryption key, return as-is
       this.logger.debug('Token loaded from remote storage successfully');
       return tokenData;
     } catch (error) {
-      this.logger.error(
-        `Failed to load token from remote storage: ${error instanceof Error ? error.message : 'Unknown error'}`
+      throw new StorageError(
+        `Failed to load token from remote storage: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        error
       );
-      throw error;
     }
   }
 
   /**
-   * Delete token from remote storage
-   * Note: This requires onUpload to handle deletion (upload null/empty)
+   * Delete token from remote storage: `onDelete()` if configured, otherwise `onUpload(null)`
    */
   async deleteToken(): Promise<void> {
     try {
       this.logger.debug('Deleting token from remote storage');
-      // Upload null to indicate deletion
-      await this.onUpload(null as unknown as TokenData);
+      if (this.onDelete) {
+        await this.onDelete();
+      } else {
+        await this.onUpload(null as unknown as TokenData);
+      }
       this.logger.debug('Token deleted from remote storage successfully');
     } catch (error) {
       this.logger.error(

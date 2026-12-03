@@ -3,6 +3,7 @@ import {
   CatalystCacheStorageStrategy,
   CatalystIncomingMessage,
   ConfigError,
+  StorageError,
   TokenData,
 } from '../src';
 import { json, MockServer, startMockServer } from './helpers/mock-server';
@@ -121,10 +122,23 @@ describe('CatalystCacheStorageStrategy', () => {
     expect(server.requests).toHaveLength(0);
   });
 
-  it('degrades gracefully when the cache API fails', async () => {
+  it('keeps working when a save fails, but reports an unreadable cache', async () => {
     server.setHandler((_req, res) => json(res, 500, { status: 'failure' }));
     const strategy = new CatalystCacheStorageStrategy({ httpReq, key: 'k' }, quietLogger());
     await expect(strategy.saveToken(token)).resolves.toBeUndefined();
-    await expect(strategy.loadToken()).resolves.toBeNull();
+    await expect(strategy.loadToken()).rejects.toBeInstanceOf(StorageError);
+  });
+
+  it('reports a token it cannot decrypt instead of treating it as missing', async () => {
+    const writer = new CatalystCacheStorageStrategy(
+      { httpReq, key: 'k', encryptionKey: 'right-key' },
+      quietLogger()
+    );
+    await writer.saveToken(token);
+    const reader = new CatalystCacheStorageStrategy(
+      { httpReq, key: 'k', encryptionKey: 'wrong-key' },
+      quietLogger()
+    );
+    await expect(reader.loadToken()).rejects.toBeInstanceOf(StorageError);
   });
 });

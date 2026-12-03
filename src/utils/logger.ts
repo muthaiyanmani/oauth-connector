@@ -11,18 +11,30 @@ export enum LogLevel {
 }
 
 /**
+ * Anything with console-style methods: `console`, pino, winston, ...
+ */
+export interface LoggerLike {
+  debug(message: string, ...args: unknown[]): void;
+  info(message: string, ...args: unknown[]): void;
+  warn(message: string, ...args: unknown[]): void;
+  error(message: string, ...args: unknown[]): void;
+}
+
+/**
  * Simple logger with levels.
  *
  * Every message and argument is passed through `redact()`, so client secrets,
- * refresh/access tokens and authorization codes never reach the console.
+ * refresh/access tokens and authorization codes never reach the console (or `sink`).
  */
 export class Logger {
   private level: LogLevel;
   private prefix: string;
+  private sink: LoggerLike;
 
-  constructor(level: LogLevel = LogLevel.INFO, prefix: string = '') {
+  constructor(level: LogLevel = LogLevel.INFO, prefix: string = '', sink: LoggerLike = console) {
     this.level = level;
     this.prefix = prefix;
+    this.sink = sink;
   }
 
   /**
@@ -60,7 +72,7 @@ export class Logger {
    */
   debug(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.DEBUG) {
-      console.debug(this.formatMessage('DEBUG', message), ...args.map(redactValue));
+      this.sink.debug(this.formatMessage('DEBUG', message), ...args.map(redactValue));
     }
   }
 
@@ -69,7 +81,7 @@ export class Logger {
    */
   info(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.INFO) {
-      console.info(this.formatMessage('INFO', message), ...args.map(redactValue));
+      this.sink.info(this.formatMessage('INFO', message), ...args.map(redactValue));
     }
   }
 
@@ -78,7 +90,7 @@ export class Logger {
    */
   warn(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.WARN) {
-      console.warn(this.formatMessage('WARN', message), ...args.map(redactValue));
+      this.sink.warn(this.formatMessage('WARN', message), ...args.map(redactValue));
     }
   }
 
@@ -87,7 +99,7 @@ export class Logger {
    */
   error(message: string, ...args: unknown[]): void {
     if (this.level <= LogLevel.ERROR) {
-      console.error(this.formatMessage('ERROR', message), ...args.map(redactValue));
+      this.sink.error(this.formatMessage('ERROR', message), ...args.map(redactValue));
     }
   }
 }

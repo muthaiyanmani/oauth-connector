@@ -41,16 +41,15 @@ export class Connector {
     this.oauthService = oauthService;
     this.storageStrategy = storageStrategy;
 
+    this.onFetchingAccessToken = options.onFetchingAccessToken;
+    this.onTokenRefreshed = options.onTokenRefreshed;
+    this.onTokenError = options.onTokenError;
+
     // Setup logger
     const logLevel = options.debug ? LogLevel.DEBUG : LogLevel.INFO;
-    this.logger = new Logger(logLevel, options.instanceId);
-
-    // Set instance ID for storage strategy if applicable (only if storageStrategy exists)
-    if (options.instanceId && storageStrategy && 'setInstanceId' in storageStrategy) {
-      (storageStrategy as StorageStrategy & { setInstanceId: (id: string) => void }).setInstanceId(
-        options.instanceId
-      );
-    }
+    this.logger = new Logger(logLevel, options.instanceId, options.logger);
+    oauthService.attachLogger(this.logger);
+    storageStrategy?.attachLogger(this.logger);
 
     // Create token manager
     const backgroundSyncIntervalInSecs = options.backgroundSyncIntervalInSecs;
@@ -172,8 +171,7 @@ export class Connector {
       this.logger.debug('Tokens obtained and saved');
       return tokenData;
     } catch (error) {
-      this.logger.error(`Failed to exchange code for tokens: ${toError(error).message}`);
-      throw error;
+      throw await this.reportError(error, 'exchange code for tokens');
     }
   }
 

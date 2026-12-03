@@ -2,7 +2,7 @@ import { StorageStrategy } from './storage-strategy';
 import { TokenData, CatalystCacheStorageConfig, CatalystIncomingMessage } from '../types';
 import { Logger } from '../utils/logger';
 import { HttpClient } from '../utils/http-client';
-import { ConfigError } from '../errors';
+import { ConfigError, HttpError, StorageError } from '../errors';
 
 /** Default Catalyst cache expiry for the stored token (hours). */
 const DEFAULT_EXPIRY_IN_HOURS = 1;
@@ -46,6 +46,12 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
       );
     }
     this.expiryInHours = expiry;
+    this.httpClient = new HttpClient(this.logger);
+  }
+
+  /** @internal */
+  attachLogger(logger: Logger): void {
+    super.attachLogger(logger);
     this.httpClient = new HttpClient(this.logger);
   }
 
@@ -94,6 +100,11 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
       'Content-Type': 'application/json',
     };
   }
+  /**
+   * Read a cache value. Returns `null` for a missing key (or outside Catalyst);
+   * throws `StorageError` when the cache cannot be read, so an outage is not mistaken
+   * for "no token" (which would refresh on every request and hit Zoho's rate limit).
+   */
   async getCache(key: string): Promise<string | null> {
     if (!this.isCatalystEnvironment()) {
       this.logger.debug('Not in Catalyst environment, skipping cache get operation');
@@ -115,10 +126,15 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
       if (response.data && response.data.status === 'success' && response.data.data) {
         return response.data.data.cache_value;
       }
-      return null;
+      throw new StorageError('Unexpected Catalyst cache response');
     } catch (error) {
-      this.logger.warn(`Failed to get Catalyst cache: ${errorMessage(error)}`);
-      return null;
+      if (error instanceof HttpError && error.status === 404) {
+        return null;
+      }
+      if (error instanceof StorageError) {
+        throw error;
+      }
+      throw new StorageError(`Failed to read Catalyst cache: ${errorMessage(error)}`, error);
     }
   }
 
@@ -186,29 +202,24 @@ export class CatalystCacheStorageStrategy extends StorageStrategy {
       return null;
     }
 
+    this.logger.debug(`Loading token from Catalyst cache with key: ${this.key}`);
+    const cachedValue = await this.getCache(this.key);
+
+    if (!cachedValue) {
+      this.logger.debug('No token found in Catalyst cache');
+      return null;
+    }
+
     try {
-      this.logger.debug(`Loading token from Catalyst cache with key: ${this.key}`);
-      const cachedValue = await this.getCache(this.key);
-
-      if (!cachedValue) {
-        this.logger.debug('No token found in Catalyst cache');
-        return null;
-      }
-
       const decrypted = await this.decryptIfNeeded(cachedValue);
       const tokenData = JSON.parse(decrypted) as TokenData;
       this.logger.debug('Token loaded from Catalyst cache successfully');
       return tokenData;
     } catch (error) {
-      // Handle JSON parse errors gracefully
-      if (error instanceof SyntaxError) {
-        this.logger.debug('Failed to parse token data from Catalyst cache');
-        return null;
-      }
-      this.logger.debug(
-        `Failed to load token from Catalyst cache: ${error instanceof Error ? error.message : 'Unknown error'}`
+      throw new StorageError(
+        `Cached token could not be decrypted or parsed (wrong encryptionKey?): ${errorMessage(error)}`,
+        error
       );
-      return null;
     }
   }
 

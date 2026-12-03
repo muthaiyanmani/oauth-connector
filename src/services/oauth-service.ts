@@ -74,11 +74,24 @@ export abstract class OAuthService {
   }
 
   /**
-   * Refresh access token using refresh token
+   * Use the connector's logger, unless this service was given its own.
+   * @internal
+   */
+  attachLogger(logger: Logger): void {
+    if (this.logger === defaultLogger) {
+      this.logger = logger;
+      this.httpClient = new HttpClient(logger, this.config.timeoutMs);
+    }
+  }
+
+  /**
+   * Refresh access token using refresh token.
+   * `current` is the token being refreshed (from storage or cache), when there is one.
    */
   abstract refreshAccessToken(
     refreshToken: string,
-    control?: RequestControlOptions
+    control?: RequestControlOptions,
+    current?: TokenData | null
   ): Promise<TokenData>;
 
   /**
@@ -124,7 +137,7 @@ export abstract class OAuthService {
       data = response.data;
     } catch (error) {
       const mapped = error instanceof HttpError ? toTokenError(error.data, error.status) : error;
-      this.logger.error(
+      this.logger.debug(
         `Token request error: ${mapped instanceof Error ? mapped.message : 'Unknown error'}`
       );
       throw mapped;
@@ -132,7 +145,7 @@ export abstract class OAuthService {
 
     if (!data || typeof data !== 'object' || data.error || !data.access_token) {
       const error = toTokenError(data);
-      this.logger.error(`Token request error: ${error.message}`);
+      this.logger.debug(`Token request error: ${error.message}`);
       throw error;
     }
 

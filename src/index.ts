@@ -62,6 +62,7 @@ export type { AccessTokenResult, TokenManagerHooks } from './token-manager';
 
 // Utilities
 export { Logger, LogLevel } from './utils/logger';
+export type { LoggerLike } from './utils/logger';
 export { EncryptionService } from './utils/encryption';
 export { TokenManager } from './token-manager';
 export { HttpClient, DEFAULT_TIMEOUT_MS } from './utils/http-client';

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ConfigError,
   Connector,
+  RemoteStorageStrategy,
+  TokenData,
   ZOHO_ACCOUNTS_DOMAINS,
   ZohoOAuth,
   getZohoAccountsDomain,
@@ -136,6 +138,45 @@ describe('accounts-server handling', () => {
     expect(refreshed.accessToken).toBe('REFRESHED');
     expect(appDc.requests).toHaveLength(0);
     expect(userDc.requests).toHaveLength(2);
+  });
+
+  it('refreshes a stored token at the data centre that issued it after a restart', async () => {
+    let stored: TokenData | null = null;
+    const storage = (): RemoteStorageStrategy =>
+      new RemoteStorageStrategy(
+        { onUpload: async d => void (stored = d), onDownload: async () => stored },
+        quietLogger()
+      );
+    const appConfig = {
+      clientId: 'c',
+      clientSecret: 's',
+      accountsDomain: appDc.url,
+      allowCustomAccountsDomain: true,
+    };
+
+    const first = new Connector(new ZohoOAuth(appConfig, quietLogger()), storage());
+    await first.exchangeCodeForTokens('code', 'https://app/cb', { accountsServer: userDc.url });
+
+    // New process: fresh service configured for the app's own DC, same storage
+    const second = new Connector(new ZohoOAuth(appConfig, quietLogger()), storage());
+    const refreshed = await second.refreshToken();
+    expect(refreshed.accessToken).toBe('REFRESHED');
+    expect(refreshed.accountsServer).toBe(userDc.url);
+    expect(appDc.requests).toHaveLength(0);
+  });
+
+  it('does not repoint a shared service when exchanging a code', async () => {
+    const zoho = new ZohoOAuth(
+      {
+        clientId: 'c',
+        clientSecret: 's',
+        accountsDomain: appDc.url,
+        allowCustomAccountsDomain: true,
+      },
+      quietLogger()
+    );
+    await zoho.exchangeCodeForTokens('code', 'https://app/cb', { accountsServer: userDc.url });
+    expect(zoho.getTokenUrl()).toBe(`${appDc.url}/oauth/v2/token`);
   });
 
   it('rejects an accounts-server that is not a Zoho data centre', async () => {

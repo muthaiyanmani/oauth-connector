@@ -3,6 +3,7 @@ import { dirname } from 'path';
 import { StorageStrategy } from './storage-strategy';
 import { TokenData, LocalStorageConfig } from '../types';
 import { Logger } from '../utils/logger';
+import { StorageError } from '../errors';
 
 /**
  * Local file system storage strategy
@@ -28,8 +29,9 @@ export class LocalStorageStrategy extends StorageStrategy {
       const dir = dirname(this.filePath);
       await fs.mkdir(dir, { recursive: true });
 
-      // Write to file
-      await fs.writeFile(this.filePath, encrypted, 'utf8');
+      // Owner-only: the file holds a refresh token. chmod also tightens files written by older versions.
+      await fs.writeFile(this.filePath, encrypted, { encoding: 'utf8', mode: 0o600 });
+      await fs.chmod(this.filePath, 0o600);
       this.logger.debug('Token saved successfully');
     } catch (error) {
       this.logger.error(
@@ -55,10 +57,10 @@ export class LocalStorageStrategy extends StorageStrategy {
         this.logger.debug('Token file does not exist');
         return null;
       }
-      this.logger.error(
-        `Failed to load token: ${error instanceof Error ? error.message : 'Unknown error'}`
+      throw new StorageError(
+        `Failed to load token from ${this.filePath}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        error
       );
-      throw error;
     }
   }
 

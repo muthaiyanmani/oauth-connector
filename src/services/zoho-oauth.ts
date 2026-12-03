@@ -26,8 +26,8 @@ function resolveBaseUrl(config: ZohoOauthConfig): string {
  */
 export class ZohoOAuth extends OAuthService {
   private zohoConfig: ZohoOauthConfig;
-  private authUrl: string;
-  private refreshUrl: string;
+  private readonly authUrl: string;
+  private readonly refreshUrl: string;
 
   constructor(config: ZohoOauthConfig, logger?: Logger) {
     // Build URLs from accountsDomain / dataCenter (validated against Zoho's data centres)
@@ -60,12 +60,27 @@ export class ZohoOAuth extends OAuthService {
     return this.refreshUrl;
   }
 
+  /** Token endpoint of a given accounts server, validated against the Zoho allow-list. */
+  private tokenUrlFor(accountsServer?: string): string {
+    if (!accountsServer) {
+      return this.refreshUrl;
+    }
+    const baseUrl = resolveZohoAccountsUrl(
+      accountsServer,
+      this.zohoConfig.allowCustomAccountsDomain === true
+    );
+    return `${baseUrl}/oauth/v2/token`;
+  }
+
   /**
-   * Refresh access token using Zoho's refresh token endpoint
+   * Refresh access token using Zoho's refresh token endpoint.
+   * Refresh tokens are bound to the data centre that issued them, so a token with
+   * `accountsServer` is refreshed there, not at the configured domain.
    */
   async refreshAccessToken(
     refreshToken: string,
-    control?: RequestControlOptions
+    control?: RequestControlOptions,
+    current?: TokenData | null
   ): Promise<TokenData> {
     this.logger.debug('Refreshing Zoho access token');
 
@@ -76,14 +91,18 @@ export class ZohoOAuth extends OAuthService {
       grant_type: 'refresh_token',
     };
 
-    const response = await this.makeTokenRequest(this.refreshUrl, params, control);
+    const tokenUrl = this.tokenUrlFor(current?.accountsServer);
+    const response = await this.makeTokenRequest(tokenUrl, params, control);
     const tokenData = this.convertToTokenData(response);
 
     // Zoho does not return a new refresh token on refresh, so preserve the old one
     if (!tokenData.refreshToken) {
       tokenData.refreshToken = refreshToken;
     }
-    tokenData.accountsServer = this.refreshUrl.replace(/\/oauth\/v2\/token$/, '');
+    if (!tokenData.apiDomain && current?.apiDomain) {
+      tokenData.apiDomain = current.apiDomain;
+    }
+    tokenData.accountsServer = tokenUrl.replace(/\/oauth\/v2\/token$/, '');
 
     this.logger.debug('Zoho access token refreshed successfully');
     return tokenData;
@@ -109,7 +128,8 @@ export class ZohoOAuth extends OAuthService {
    * Exchange authorization code for tokens.
    *
    * Pass `options.accountsServer` (the `accounts-server` parameter of the redirect) for
-   * multi-DC apps: the exchange, and all later refreshes, go to the user's data centre.
+   * multi-DC apps: the exchange goes to the user's data centre, and the returned
+   * `tokenData.accountsServer` sends later refreshes there too.
    */
   async exchangeCodeForTokens(
     code: string,
@@ -118,14 +138,7 @@ export class ZohoOAuth extends OAuthService {
   ): Promise<TokenData> {
     this.logger.debug('Exchanging Zoho authorization code for tokens');
 
-    if (options.accountsServer) {
-      const baseUrl = resolveZohoAccountsUrl(
-        options.accountsServer,
-        this.zohoConfig.allowCustomAccountsDomain === true
-      );
-      this.refreshUrl = `${baseUrl}/oauth/v2/token`;
-      this.config.refreshUrl = this.refreshUrl;
-    }
+    const tokenUrl = this.tokenUrlFor(options.accountsServer);
 
     const params = {
       grant_type: 'authorization_code',
@@ -135,11 +148,11 @@ export class ZohoOAuth extends OAuthService {
       code,
     };
 
-    const response = await this.makeTokenRequest(this.refreshUrl, params, {
+    const response = await this.makeTokenRequest(tokenUrl, params, {
       signal: options.signal,
     });
     const tokenData = this.convertToTokenData(response);
-    tokenData.accountsServer = this.refreshUrl.replace(/\/oauth\/v2\/token$/, '');
+    tokenData.accountsServer = tokenUrl.replace(/\/oauth\/v2\/token$/, '');
 
     this.logger.debug('Zoho tokens obtained successfully');
     return tokenData;

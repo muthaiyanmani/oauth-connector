@@ -1,4 +1,5 @@
 import { IncomingMessage } from 'http';
+import type { LoggerLike } from './utils/logger';
 /**
  * Base OAuth configuration (shared fields)
  */
@@ -66,6 +67,11 @@ export interface TokenData {
 export interface RemoteStorageConfig {
   onUpload: (data: TokenData) => Promise<void>;
   onDownload: () => Promise<TokenData | null>;
+  /**
+   * Remove the stored token (called by `connector.deleteToken()`).
+   * If omitted, `onUpload(null)` is called instead, so `onUpload` must handle `null`.
+   */
+  onDelete?: () => Promise<void>;
   encryptionKey?: string;
 }
 
@@ -98,10 +104,21 @@ export interface CatalystCacheStorageConfig {
  * Connector options
  */
 export interface ConnectorOptions {
-  instanceId?: string;
+  instanceId?: string; // Shown as a prefix in log lines
   backgroundSyncIntervalInSecs?: number; // seconds - if provided, background sync is enabled automatically
   graceExpiryTimeInSecs?: number; // seconds - refresh token when expiresAt - graceExpiryTimeInSecs is reached
   debug?: boolean;
+  /**
+   * Where log lines go (default `console`). Lines are redacted before they reach it.
+   * Also used by the OAuth service and storage strategy unless they were given their own logger.
+   */
+  logger?: LoggerLike;
+  /** Same as assigning `connector.onFetchingAccessToken`. */
+  onFetchingAccessToken?: OnFetchingAccessTokenCallback;
+  /** Same as assigning `connector.onTokenRefreshed`. */
+  onTokenRefreshed?: OnTokenRefreshedCallback;
+  /** Same as assigning `connector.onTokenError`. */
+  onTokenError?: OnTokenErrorCallback;
 }
 
 /**

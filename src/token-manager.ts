@@ -162,7 +162,7 @@ export class TokenManager {
     } catch (error) {
       // Clear cache on error: never keep a token we could not validate
       this.cachedTokenData = null;
-      this.logger.error(`Failed to get access token: ${errorMessage(error)}`);
+      this.logger.debug(`Failed to get access token: ${errorMessage(error)}`);
       throw error;
     }
   }
@@ -180,14 +180,17 @@ export class TokenManager {
     if (!refreshToken) {
       return Promise.reject(new NoRefreshTokenError());
     }
-    this.refreshInFlight = this.performRefresh(refreshToken).finally(() => {
+    this.refreshInFlight = this.performRefresh(refreshToken, tokenData).finally(() => {
       this.refreshInFlight = undefined;
     });
     return this.refreshInFlight;
   }
 
-  private async performRefresh(refreshToken: string): Promise<TokenData> {
-    const newTokenData = await this.oauthService.refreshAccessToken(refreshToken);
+  private async performRefresh(
+    refreshToken: string,
+    current: TokenData | null
+  ): Promise<TokenData> {
+    const newTokenData = await this.oauthService.refreshAccessToken(refreshToken, {}, current);
 
     // Save to storage (if available)
     if (this.storageStrategy) {
@@ -229,7 +232,7 @@ export class TokenManager {
         return await this.refreshWith(tokenData);
       } catch (error) {
         this.cachedTokenData = null;
-        this.logger.error(`Failed to refresh token: ${errorMessage(error)}`);
+        this.logger.debug(`Failed to refresh token: ${errorMessage(error)}`);
         throw error;
       }
     };

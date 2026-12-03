@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import {
   EncryptionService,
   LocalStorageStrategy,
   RemoteStorageStrategy,
+  StorageError,
   TokenData,
 } from '../src';
 import { MockServer, startMockServer, tokenOk } from './helpers/mock-server';
@@ -81,9 +82,52 @@ describe('LocalStorageStrategy', () => {
     expect(await strategy.loadToken()).toBeNull();
     await expect(strategy.deleteToken()).resolves.toBeUndefined();
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'writes the token file readable by the owner only',
+    async () => {
+      const filePath = join(dir, 'tokens.json');
+      await new LocalStorageStrategy({ filePath }, quietLogger()).saveToken(valid());
+      expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+    }
+  );
 });
 
 describe('RemoteStorageStrategy', () => {
+  it('reports a token it cannot decrypt as StorageError', async () => {
+    let stored: unknown = null;
+    const write = new RemoteStorageStrategy(
+      { onUpload: async d => void (stored = d), onDownload: async () => null, encryptionKey: 'a' },
+      quietLogger()
+    );
+    await write.saveToken(valid());
+    const read = new RemoteStorageStrategy(
+      {
+        onUpload: async () => undefined,
+        onDownload: async () => stored as TokenData,
+        encryptionKey: 'b',
+      },
+      quietLogger()
+    );
+    await expect(read.loadToken()).rejects.toBeInstanceOf(StorageError);
+  });
+
+  it('deletes through onDelete when provided', async () => {
+    const uploads: unknown[] = [];
+    let deleted = 0;
+    const strategy = new RemoteStorageStrategy(
+      {
+        onUpload: async data => void uploads.push(data),
+        onDownload: async () => null,
+        onDelete: async () => void deleted++,
+      },
+      quietLogger()
+    );
+    await strategy.deleteToken();
+    expect(deleted).toBe(1);
+    expect(uploads).toHaveLength(0);
+  });
+
   it('stores an encrypted wrapper and decrypts it on load', async () => {
     let stored: unknown = null;
     const strategy = new RemoteStorageStrategy(
